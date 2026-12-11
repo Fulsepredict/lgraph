@@ -23,6 +23,7 @@ from backend.analyzers.impact_engine.diff_classifier import analyze_head_snapsho
 from backend.analyzers.impact_engine.preflight import HIGH_CONFIDENCE_TIERS, run_contract_preflight
 from backend.core.models import normalize_rel_path, to_project_rel_path
 from backend.storage.queries import GraphQueryService
+from backend.storage.telemetry_store import compute_daily_git_task_key
 
 _TIER_RANK: dict[str, int] = {"exact": 4, "verified": 3, "pattern_matched": 2, "heuristic": 1, "unresolved_dynamic": 0}
 _CROSS_LANG_SCHEMES: frozenset[str] = frozenset({"py", "ts", "js"})
@@ -237,7 +238,9 @@ def analyze_change_impact(
         project_id=project_id, project_root=project_root, query_service=query_service,
         nodes=nodes, edges=edges, head_snapshot=head_snap, touched_rel_paths=touched_rel_paths,
     )
-    preflight["capsule_recall"] = query_service.record_capsule_edits_and_score(project_id, sorted(touched_rel_paths))
+    preflight["capsule_recall"] = query_service.record_capsule_edits_and_score(
+        project_id, sorted(touched_rel_paths), task_key=compute_daily_git_task_key(project_root)
+    )
 
     for br in preflight["broken_bridges_vs_head"]:
         src_u, dst_u = str(br["src_uri"]), str(br["dst_uri"])

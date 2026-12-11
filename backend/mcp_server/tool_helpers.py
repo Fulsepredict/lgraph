@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 from typing import Any
@@ -17,8 +16,14 @@ from backend.analyzers.guardrail_engine.evaluator import (
     evaluate_project_guardrails,
     matches_focus_paths,
 )
+from backend.analyzers.impact_engine.diff_classifier import (
+    GitWorkingTreeStatus,
+    inspect_git_working_tree,
+)
 from backend.core.models import to_project_rel_path
+from backend.mcp_server.compact_serializer import format_compact_inspect_json
 from backend.storage.queries import GraphQueryService
+from backend.storage.telemetry_store import compute_daily_git_task_key
 
 _LINE_ANCHOR_RE = re.compile(r"^L\d+(?:-L?\d+)?$", re.IGNORECASE)
 TELEMETRY_FTS_TOP_K: int = 5
@@ -31,6 +36,7 @@ def _build_contract_preflight_suffix(
     scoped_files: set[str] | None,
     nodes: list[dict[str, Any]],
     edges: list[dict[str, Any]],
+    git_status: GitWorkingTreeStatus | None = None,
 ) -> str:
     """Форматирует информационный блок `CONTRACT PREFLIGHT` после основного вердикта правил."""
     from backend.analyzers.impact_engine.preflight import (
@@ -45,6 +51,7 @@ def _build_contract_preflight_suffix(
         target_rel_paths=scoped_files,
         nodes=nodes,
         edges=edges,
+        git_status=git_status,
     )
     preflight_block = (format_preflight_markdown_block(preflight) or "").strip()
     return f"\n\n{preflight_block}" if preflight_block else ""
@@ -130,10 +137,10 @@ def execute_inspect_or_search(
             "outbound_dependencies": queries.traverse_neighbors_safe(project_id, target_uri, "outbound", max_depth=max_depth)[:25],
         }
         try:
-            queries.record_capsule_read(project_id, [target_uri])
+            queries.record_capsule_read(project_id, [target_uri], task_key=compute_daily_git_task_key(project_root))
         except Exception:
             pass
-        return json.dumps(payload, ensure_ascii=False, indent=2)
+        return format_compact_inspect_json(payload)
 
     hits = queries.search_nodes(project_id, q, limit=15)
     compact_hits = [
@@ -150,14 +157,21 @@ def execute_inspect_or_search(
     try:
         top_hit_uris = [str(h["uri"]) for h in compact_hits[:TELEMETRY_FTS_TOP_K] if h.get("uri")]
         if top_hit_uris:
-            queries.record_capsule_read(project_id, top_hit_uris)
+            queries.record_capsule_read(project_id, top_hit_uris, task_key=compute_daily_git_task_key(project_root))
     except Exception:
         pass
-    return json.dumps(
-        {"mode": "fts5_search", "query": q, "count": len(compact_hits), "results": compact_hits},
-        ensure_ascii=False,
-        indent=2,
-    )
+    fts_payload: dict[str, Any] = {
+        "mode": "fts5_search",
+        "query": q,
+        "count": len(compact_hits),
+        "results": compact_hits,
+    }
+    if not compact_hits:
+        fts_payload["hint"] = (
+            "Поиск FTS5 охватывает символы, константы (UPPER_CASE), пути и HTTP/IPC-роуты; "
+            "для произвольных строк внутри тел функций используйте текстовый поиск по файлам."
+        )
+    return format_compact_inspect_json(fts_payload)
 
 
 def execute_verify_guardrails_report(
@@ -196,9 +210,19 @@ def execute_verify_guardrails_report(
                     "Убедитесь, что путь принадлежит корню проекта и имеет поддерживаемое кодовое расширение (.py, .ts, .tsx, .js)."
                 )
 
-    if matched_files_set:
+    git_st: GitWorkingTreeStatus | None = None
+    if matched_files_set is not None:
+        telemetry_edited = sorted(matched_files_set)
+    else:
+        # Один вызов `git status` питает и телеметрию, и `CONTRACT PREFLIGHT` ниже
+        git_st = inspect_git_working_tree(project_root)
+        telemetry_edited = sorted(set(git_st.changed_paths) & set(all_file_rels))
+
+    if telemetry_edited:
         try:
-            queries.record_capsule_edits_and_score(project_id, sorted(matched_files_set))
+            queries.record_capsule_edits_and_score(
+                project_id, telemetry_edited, task_key=compute_daily_git_task_key(project_root)
+            )
         except Exception:
             pass
 
@@ -212,7 +236,7 @@ def execute_verify_guardrails_report(
     sync_note = " (индекс автоматически синхронизирован с диском)" if auto_reindexed else ""
     unmatched_note = f"\n⚠️ Примечание: не найдены в индексе пути: {unmatched_raw}" if unmatched_raw else ""
     preflight_suffix = _build_contract_preflight_suffix(
-        project_id, project_root, queries, matched_files_set, nodes, edges
+        project_id, project_root, queries, matched_files_set, nodes, edges, git_status=git_st
     )
 
     if not violations:
