@@ -15,12 +15,14 @@ from pathlib import Path
 from typing import Any
 
 from backend.core.models import GuardrailRuleSpec
+from backend.storage.cache_codec import load_file_cache_payloads_in_db
 from backend.storage.note_telemetry_store import (
     list_architectural_notes_enriched,
     normalize_note_target_uri,
     record_capsule_edits_and_score as _record_capsule_edits_and_score,
     record_capsule_pack as _record_capsule_pack,
     record_capsule_read as _record_capsule_read,
+    resolve_note_target_uri as _resolve_note_target_uri,
     save_architectural_note_record,
 )
 from backend.storage.schema import open_sqlite_connection
@@ -218,6 +220,14 @@ class GraphQueryService:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def load_file_cache_payloads(self, project_id: str) -> dict[str, dict[str, Any]]:
+        return load_file_cache_payloads_in_db(self.db_path, project_id)
+
+    def resolve_note_target_uri(
+        self, project_id: str, raw_target_uri: str, project_root: Path | None = None
+    ) -> tuple[str, bool, list[str]]:
+        return _resolve_note_target_uri(self.db_path, project_id, raw_target_uri, project_root=project_root)
+
     def save_architectural_note(
         self,
         project_id: str,
@@ -226,6 +236,7 @@ class GraphQueryService:
         risk_level: str = "",
         provenance: str = "human",
         ttl_days: int = 0,
+        legacy_raw_uri: str = "",
     ) -> None:
         save_architectural_note_record(
             self.db_path,
@@ -235,6 +246,7 @@ class GraphQueryService:
             risk_level=risk_level,
             provenance=provenance,
             ttl_days=ttl_days,
+            legacy_raw_uri=legacy_raw_uri,
         )
 
     def get_architectural_notes(self, project_id: str) -> list[dict[str, Any]]:

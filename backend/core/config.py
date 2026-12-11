@@ -22,8 +22,8 @@ DEFAULT_DAEMON_PORT: int = 8765
 TOKEN_HEADER_NAME: str = "X-Lgraph-Token"
 
 # Текущая версия платформы и схемы парсера: при обновлении логики AST старый кэш SHA-256 обновится сам
-LGRAPH_VERSION: str = "2.4.2"
-PARSER_SCHEMA_VERSION: str = "2.4.2"
+LGRAPH_VERSION: str = "2.4.3"
+PARSER_SCHEMA_VERSION: str = "2.4.3"
 
 # Целевые архитектурные пороги по умолчанию
 DEFAULT_MAX_FILE_LINES: int = 350

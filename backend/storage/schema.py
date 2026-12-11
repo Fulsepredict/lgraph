@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS file_cache (
     language TEXT NOT NULL DEFAULT '',
     has_redacted_secret INTEGER NOT NULL DEFAULT 0,
     cached_payload_json TEXT NOT NULL DEFAULT '{}',
+    cached_payload_zlib BLOB,
     updated_at_iso TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (project_id, rel_path)
 );
@@ -191,7 +192,7 @@ def _ensure_column_exists(conn: sqlite3.Connection, table_name: str, col_name: s
 
 
 def initialize_database(db_path: Path) -> None:
-    """Создаёт таблицы графа и выполняет безопасную идемпотентную авто-миграцию схемы до версии v2.4.2."""
+    """Создаёт таблицы графа и выполняет безопасную идемпотентную авто-миграцию схемы до версии v2.4.3."""
     with closing(open_sqlite_connection(db_path)) as conn:
         conn.execute(f"PRAGMA busy_timeout={SQLITE_WRITE_BUSY_TIMEOUT_MS};")
         conn.executescript(SCHEMA_DDL)
@@ -199,6 +200,7 @@ def initialize_database(db_path: Path) -> None:
             _ensure_column_exists(conn, "projects", "config_mtime_ns", "INTEGER NOT NULL DEFAULT 0")
             _ensure_column_exists(conn, "file_cache", "mtime_ns", "INTEGER NOT NULL DEFAULT 0")
             _ensure_column_exists(conn, "file_cache", "size_bytes", "INTEGER NOT NULL DEFAULT 0")
+            _ensure_column_exists(conn, "file_cache", "cached_payload_zlib", "BLOB")
             _ensure_column_exists(conn, "architectural_notes", "target_signature_hash", "TEXT NOT NULL DEFAULT ''")
             _ensure_column_exists(conn, "architectural_notes", "target_body_hash", "TEXT NOT NULL DEFAULT ''")
             _ensure_column_exists(conn, "architectural_notes", "saved_revision", "INTEGER NOT NULL DEFAULT 0")

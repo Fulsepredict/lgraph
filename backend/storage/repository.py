@@ -25,8 +25,11 @@ from backend.core.models import (
     RiskLevel,
     redact_inline_secrets,
 )
+from backend.storage.cache_codec import decode_cached_payload_text, encode_cached_payload
+from backend.storage.maintenance import prune_missing_projects_in_db
 from backend.storage.note_telemetry_store import (
     evaluate_note_staleness,
+    migrate_raw_note_paths_in_conn,
     normalize_note_target_uri,
 )
 from backend.storage.schema import (
@@ -101,7 +104,17 @@ class GraphRepository:
             rows = conn.execute(
                 "SELECT * FROM file_cache WHERE project_id = ?", (project_id,)
             ).fetchall()
-        return {str(r["rel_path"]): dict(r) for r in rows}
+        result: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            item = dict(r)
+            item["cached_payload_json"] = decode_cached_payload_text(
+                item.get("cached_payload_zlib"), item.get("cached_payload_json")
+            )
+            result[str(r["rel_path"])] = item
+        return result
+
+    def prune_missing_projects(self, exclude_project_id: str = "") -> list[str]:
+        return prune_missing_projects_in_db(self.db_path, exclude_project_id=exclude_project_id)
 
     def get_file_cache_metadata_map(self, project_id: str) -> dict[str, dict[str, Any]]:
         """Возвращает лёгкую карту метаданных кэша БЕЗ чтения тяжёлого `cached_payload_json`."""
@@ -133,6 +146,7 @@ class GraphRepository:
                     (project_id,),
                 ).fetchone()
                 next_rev = (int(rev_row["index_revision"]) if rev_row else 0) + 1
+                migrate_raw_note_paths_in_conn(conn, project_id, nodes)
 
                 notes_rows = conn.execute(
                     """
@@ -198,7 +212,16 @@ class GraphRepository:
                             next_rev,
                         )
                     )
-                    fts_tuples.append((project_id, n.uri, n.name, n.rel_path, summary_ru, safe_sig))
+                    fts_tokens_raw = n.meta.get("search_tokens") if isinstance(n.meta, dict) else None
+                    if isinstance(fts_tokens_raw, (list, tuple)):
+                        tok_joined = " ".join(str(t).strip() for t in fts_tokens_raw if str(t).strip())
+                    elif isinstance(fts_tokens_raw, str):
+                        tok_joined = fts_tokens_raw.strip()
+                    else:
+                        tok_joined = ""
+                    safe_tokens = redact_inline_secrets(tok_joined)[0] if tok_joined else ""
+                    fts_sig = f"{safe_sig} {safe_tokens}".strip() if safe_tokens else safe_sig
+                    fts_tuples.append((project_id, n.uri, n.name, n.rel_path, summary_ru, fts_sig))
 
                 conn.executemany(
                     """
@@ -252,7 +275,8 @@ class GraphRepository:
                         int(c.get("line_count", 0)),
                         c.get("language", ""),
                         1 if c.get("has_redacted_secret") else 0,
-                        c.get("cached_payload_json", "{}"),
+                        "",
+                        encode_cached_payload(c.get("cached_payload_json", "{}")),
                         now_iso,
                     )
                     for c in file_cache_entries
@@ -262,8 +286,8 @@ class GraphRepository:
                     INSERT OR REPLACE INTO file_cache (
                         project_id, rel_path, file_sha256, parser_version,
                         mtime_ns, size_bytes, line_count, language,
-                        has_redacted_secret, cached_payload_json, updated_at_iso
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        has_redacted_secret, cached_payload_json, cached_payload_zlib, updated_at_iso
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     cache_tuples,
                 )
