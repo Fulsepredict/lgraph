@@ -147,7 +147,7 @@ def resolve_note_target_uri(
         path_part, anchor = _split_anchor(norm)
         if project_root is not None:
             clean_rel = to_project_rel_path(path_part, project_root)
-            if not clean_rel or ":" in clean_rel:
+            if not clean_rel or ":" in clean_rel or "\x00" in clean_rel:
                 raise ValueError(f"Путь target_uri некорректен или выходит за корень проекта: {raw_target_uri!r}")
         else:
             clean_rel = _validate_safe_rel_uri_path(path_part)

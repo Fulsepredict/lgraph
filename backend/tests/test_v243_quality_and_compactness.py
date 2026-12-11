@@ -521,6 +521,10 @@ class LgraphV243QualityAndCompactnessTests(unittest.TestCase):
                     save_note_tool(str(proj), bad_uri, "Попытка", "")
             with self.assertRaises(ValueError):
                 queries.resolve_note_target_uri(pid, "../../etc/passwd", project_root=None)
+            # P2-1: URL-декодированный `%00` через `file://` обязан отклоняться
+            null_file_uri = proj.resolve().as_uri() + "/backend/api/routes%00.py"
+            with self.assertRaises(ValueError, msg="Must reject %00 in file:// URI"):
+                queries.resolve_note_target_uri(pid, null_file_uri, project_root=proj)
 
             # 3. Опечатка `backend/api/routes.py#missing_fn` НЕ перезаписывает File-заметку
             save_note_tool(str(proj), "backend/api/routes.py#L10-L20", "Паспорт файла routes", "low")
@@ -737,6 +741,33 @@ class LgraphV243QualityAndCompactnessTests(unittest.TestCase):
             finally:
                 _git(repo_dir, "worktree", "remove", "--force", str(wt_dir))
 
+            # 4. P1-2: промежуточный симлинк/NTFS Junction в цепочке `gitdir: link_parent/sub` блокируется ДО чтения HEAD
+            fake_wt = tmp / "fake_wt_chain"
+            sub_dir = fake_wt / "link_parent" / "sub"
+            sub_dir.mkdir(parents=True)
+            (sub_dir / "HEAD").write_text("1234567890abcdef1234567890abcdef12345678\n", encoding="utf-8")
+            (fake_wt / ".git").write_text("gitdir: link_parent/sub\n", encoding="utf-8")
+            self.assertTrue(compute_daily_git_task_key(fake_wt).endswith(":1234567"))
+
+            link_parent_norm = os.path.normcase(os.path.abspath(str(fake_wt / "link_parent")))
+            from backend.storage import telemetry_store as ts_mod
+            real_is_reparse = ts_mod.is_reparse_or_symlink
+
+            def _mock_chain_reparse(path: Path) -> bool:
+                if os.path.normcase(os.path.abspath(str(path))) == link_parent_norm:
+                    return True
+                return real_is_reparse(path)
+
+            with mock.patch("backend.storage.telemetry_store.is_reparse_or_symlink", side_effect=_mock_chain_reparse):
+                self.assertTrue(compute_daily_git_task_key(fake_wt).endswith(":nogit"))
+
+            # 5. P2-2: не-ASCII байт в SHA строки `packed-refs` строго отклоняется (без silent ignore)
+            bad_packed = tmp / "bad_packed_refs"
+            (bad_packed / ".git").mkdir(parents=True)
+            (bad_packed / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+            (bad_packed / ".git" / "packed-refs").write_bytes(b"abcdef1\xff refs/heads/main\n")
+            self.assertTrue(compute_daily_git_task_key(bad_packed).endswith(":nogit"))
+
     def test_07_p2_7_zlib_cache_minified_js_and_prune_ghosts(self) -> None:
         """Group 7 (P2-7): zlib-кэш + bomb/corrupt + legacy v2.4.2 БД, фильтр минифицированного JS и prune_missing_projects."""
         with tempfile.TemporaryDirectory() as tmp_str:
@@ -797,6 +828,40 @@ class LgraphV243QualityAndCompactnessTests(unittest.TestCase):
                 lconn.commit()
             loaded_legacy = load_file_cache_payloads_in_db(legacy_db, "proj_old")
             self.assertEqual(loaded_legacy["backend/old.py"], {"py_imports": [], "fastapi_routes": []})
+
+            # P1-1: самоисцеление `scanner.py` при битом zlib или decompression bomb без смены mtime_ns/size_bytes
+            heal_proj = tmp / "proj_selfheal"
+            (heal_proj / "backend").mkdir(parents=True)
+            heal_py = heal_proj / "backend" / "heal.py"
+            heal_py.write_text("def heal_fn(v: int) -> int:\n    return v + 1\n", encoding="utf-8")
+            heal_db = tmp / "selfheal.sqlite3"
+            heal_repo, heal_queries = GraphRepository(heal_db), GraphQueryService(heal_db)
+            pid_heal = str(index_project_directory(heal_proj, heal_repo)["project_id"])
+            for bad_label, bad_blob, bump_mtime in (
+                ("corrupt_fast1", b"\x78\x9c\xff\xffcorrupt", False),
+                ("bomb_fast1", bomb, False),
+                ("corrupt_fast2", b"\x78\x9c\xff\xffcorrupt", True),
+            ):
+                with closing(open_sqlite_connection(heal_db)) as hconn:
+                    with hconn:
+                        if bump_mtime:
+                            hconn.execute(
+                                "UPDATE file_cache SET cached_payload_zlib = ?, cached_payload_json = '', mtime_ns = mtime_ns - 1000 "
+                                "WHERE project_id = ? AND rel_path = ?",
+                                (bad_blob, pid_heal, "backend/heal.py"),
+                            )
+                        else:
+                            hconn.execute(
+                                "UPDATE file_cache SET cached_payload_zlib = ?, cached_payload_json = '' "
+                                "WHERE project_id = ? AND rel_path = ?",
+                                (bad_blob, pid_heal, "backend/heal.py"),
+                            )
+                healed = index_project_directory(heal_proj, heal_repo)
+                self.assertGreaterEqual(int(healed["parsed_files"]), 1, msg=f"Self-heal failed for {bad_label}")
+                self.assertEqual(int(healed["cache_hits"]), 0, msg=f"Broken cache hit falsely counted for {bad_label}")
+                self.assertIsNotNone(heal_queries.get_node_by_uri(pid_heal, "py://backend/heal.py#heal_fn"))
+                repaired = json.loads(heal_repo.get_file_cache_map(pid_heal)["backend/heal.py"]["cached_payload_json"])
+                self.assertTrue(isinstance(repaired.get("nodes"), list) and len(repaired["nodes"]) > 0)
 
             # 2. Фильтр минифицированного/сгенерированного JS (manual `assets/index-old.js` индексируется!)
             nodes_js, _ = queries.get_all_graph_raw(pid_js)

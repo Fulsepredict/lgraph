@@ -54,6 +54,18 @@ from backend.storage.cache_codec import redact_payload_values
 from backend.storage.repository import GraphRepository
 
 
+def _is_valid_cached_payload(obj: Any) -> bool:
+    return isinstance(obj, dict) and isinstance(obj.get("nodes"), list) and len(obj["nodes"]) > 0 and isinstance(obj.get("lang"), str)
+
+
+def _try_load_cached_payload(cached_row: dict[str, Any]) -> dict[str, Any] | None:
+    try:
+        parsed = json.loads(cached_row.get("cached_payload_json") or "{}")
+        return parsed if _is_valid_cached_payload(parsed) else None
+    except Exception:
+        return None
+
+
 def _extract_guardrail_specs_from_yaml(project_root: Path) -> list[GuardrailRuleSpec]:
     cfg = load_project_lgraph_config(project_root)
     raw_rules = cfg.get("guardrails") or []
@@ -136,19 +148,15 @@ def _index_project_locked(
 
         # Быстрый путь 1: метаданные NTFS (mtime_ns + size_bytes) и версия схемы не изменились
         if (
-            cached_row
-            and mtime_ns > 0
+            cached_row and mtime_ns > 0
             and cached_row.get("mtime_ns") is not None and int(cached_row["mtime_ns"]) == mtime_ns
             and cached_row.get("size_bytes") is not None and int(cached_row["size_bytes"]) == size_bytes
             and cached_row.get("parser_version") == PARSER_SCHEMA_VERSION
         ):
-            try:
-                payload = json.loads(cached_row.get("cached_payload_json") or "{}")
+            if (payload := _try_load_cached_payload(cached_row)) is not None:
                 sha = str(cached_row.get("file_sha256") or "")
                 had_secret = bool(cached_row.get("has_redacted_secret"))
                 cache_hits += 1
-            except Exception:
-                payload = None
 
         raw_bytes: bytes | None = None
         if payload is None:
@@ -165,11 +173,8 @@ def _index_project_locked(
                 and cached_row.get("file_sha256") == sha
                 and cached_row.get("parser_version") == PARSER_SCHEMA_VERSION
             ):
-                try:
-                    payload = json.loads(cached_row.get("cached_payload_json") or "{}")
+                if (payload := _try_load_cached_payload(cached_row)) is not None:
                     cache_hits += 1
-                except Exception:
-                    payload = None
 
         if had_secret:
             file_risk = RiskLevel.CRITICAL

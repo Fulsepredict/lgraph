@@ -58,9 +58,14 @@ def _resolve_checked_git_dir(base_dir: Path, raw_target: str) -> Path | None:
     cleaned = raw_target.strip()
     if _is_unsafe_raw_git_path(cleaned):
         return None
-    # Проверяем симлинк/Junction на неразыменованном пути строго ДО `.resolve(strict=False)`
+    # Проверяем всю цепочку каталогов сверху вниз на симлинки/NTFS Junctions строго ДО `is_dir()` и `.resolve()`
     unres = Path(os.path.abspath(os.path.join(str(base_dir), cleaned)))
-    if not os.path.lexists(unres) or is_reparse_or_symlink(unres) or not unres.is_dir():
+    for seg in reversed((unres, *unres.parents)):
+        if seg == seg.parent:
+            continue
+        if not os.path.lexists(seg) or is_reparse_or_symlink(seg):
+            return None
+    if not unres.is_dir():
         return None
     return unres.resolve(strict=False)
 
@@ -112,7 +117,12 @@ def _read_packed_ref_sha(common_dir: Path, ref_name: str) -> str | None:
             if not stripped or stripped.startswith((b"#", b"^")):
                 continue
             parts = stripped.split(None, 1)
-            if len(parts) == 2 and parts[1] == target_bytes and _GIT_SHA_RE.fullmatch(sha_text := parts[0].decode("ascii", errors="ignore")):
+            if (
+                len(parts) == 2
+                and parts[1] == target_bytes
+                and parts[0].isascii()
+                and _GIT_SHA_RE.fullmatch(sha_text := parts[0].decode("ascii"))
+            ):
                 return sha_text[:7].lower()
     return None
 
