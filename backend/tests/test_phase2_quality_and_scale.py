@@ -219,7 +219,7 @@ class LgraphPhase2QualityAndScaleTests(unittest.TestCase):
 
             cold = index_project_directory(repo_dir, repo)
             pid = str(cold["project_id"])
-            self.assertEqual(PARSER_SCHEMA_VERSION, "2.4.2")
+            self.assertEqual(PARSER_SCHEMA_VERSION, "2.4.3")
             self.assertEqual(cold["cache_hits"], 0)
             self.assertFalse(is_project_disk_dirty(repo_dir, repo, pid))
 
@@ -593,7 +593,14 @@ def helper_clearable() -> int:
             self.assertIn("[STALE: signature_changed | provenance=human]", stale_pack["context_markdown"])
             self.assertIn("Аварийное завершение воркеров", stale_pack["context_markdown"])
 
-            # 5. Проверка истечения TTL (`ttl_expired`)
+            # 5. Проверка устаревания C3-модуля (`signature_changed`) и истечения TTL (`ttl_expired`)
+            self.assertTrue(notes_after["c3://domain/backend/api"]["is_stale"])
+            self.assertEqual(notes_after["c3://domain/backend/api"]["stale_reason"], "signature_changed")
+            queries.save_architectural_note(
+                pid, "c3://domain/backend/api",
+                "Домен API (актуализирован на текущей ревизии)",
+                risk_level="medium", provenance="agent", ttl_days=30,
+            )
             old_iso = (datetime.now(timezone.utc) - timedelta(days=45)).isoformat(timespec="microseconds")
             with closing(open_sqlite_connection(db_path)) as conn:
                 with conn:
@@ -1078,9 +1085,9 @@ def helper_clearable() -> int:
             self.assertEqual(bad_proc.stdout.strip(), "{}")
 
             # 3. P1-2: отсутствие lost-update в `_TELEMETRY_BUFFER` при конкурентном pack/read во время I/O
-            from backend.storage import note_telemetry_store as nts
+            from backend.storage import telemetry_store as ts_mod
 
-            real_open = nts.open_sqlite_connection
+            real_open = ts_mod.open_sqlite_connection
             injected = {"done": False}
 
             def _open_with_concurrent_write(path: Path) -> Any:
@@ -1091,7 +1098,7 @@ def helper_clearable() -> int:
                 return real_open(path)
 
             queries.record_capsule_pack(pid, 1, ["py://backend/a.py#fn_a"], [], task_key="race_k")
-            with mock.patch.object(nts, "open_sqlite_connection", side_effect=_open_with_concurrent_write):
+            with mock.patch.object(ts_mod, "open_sqlite_connection", side_effect=_open_with_concurrent_write):
                 queries.record_capsule_edits_and_score(pid, ["backend/a.py"], task_key="race_k")
             after_race = queries.record_capsule_edits_and_score(pid, ["backend/concurrent_c.py"], task_key="race_k")
             self.assertEqual(after_race["packed_count"], 2)
