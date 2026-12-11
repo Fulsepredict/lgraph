@@ -7,8 +7,6 @@
 
 from __future__ import annotations
 
-import json
-from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -22,31 +20,14 @@ from backend.analyzers.code_graph.call_and_contract_helpers import uri_lang_fami
 from backend.analyzers.code_graph.disk_state import JS_TS_EXTENSIONS, PY_EXTENSIONS
 from backend.analyzers.code_graph.import_resolver import resolve_js_ts_imports, resolve_python_imports
 from backend.analyzers.impact_engine.diff_classifier import (
-    GitHeadSnapshot, analyze_head_snapshot_and_diff, inspect_git_working_tree,
+    GitHeadSnapshot, GitWorkingTreeStatus, analyze_head_snapshot_and_diff, inspect_git_working_tree,
 )
 from backend.core.models import GraphEdgeRecord, build_canonical_uri
 from backend.storage.queries import GraphQueryService
-from backend.storage.schema import open_sqlite_connection
 
 HIGH_CONFIDENCE_TIERS: frozenset[str] = frozenset({"verified", "exact", "pattern_matched"})
 _MAX_PREFLIGHT_ITEMS: int = 40
 _SKIP_PARTNER_PREFIXES: tuple[str, ...] = ("c1://", "c2://", "c3://", "dynamic://")
-
-
-def _load_file_cache_payloads(db_path: Path, project_id: str) -> dict[str, dict[str, Any]]:
-    payloads: dict[str, dict[str, Any]] = {}
-    with closing(open_sqlite_connection(db_path)) as conn:
-        rows = conn.execute(
-            "SELECT rel_path, cached_payload_json FROM file_cache WHERE project_id = ?", (project_id,)
-        ).fetchall()
-    for r in rows:
-        try:
-            data = json.loads(r["cached_payload_json"] or "{}")
-            if isinstance(data, dict):
-                payloads[str(r["rel_path"])] = data
-        except Exception:
-            continue
-    return payloads
 
 
 def _rel_from_uri(uri: str) -> str:
@@ -91,6 +72,14 @@ def _find_unupdated_contract_partners(
     for sc in signature_changes:
         ch_kind, ch_uri, ch_rel = str(sc.get("change_kind") or ""), str(sc.get("uri") or ""), str(sc.get("rel_path") or "")
         if ch_kind not in ("signature_modified", "removed") or not ch_uri:
+            continue
+        nd_meta = (node_by_uri.get(ch_uri) or {}).get("meta")
+        # Исключаем классы конфигурации `BaseSettings` (DI-инъекции не являются сетевыми DTO-контрактами)
+        if (
+            (isinstance(nd_meta, dict) and nd_meta.get("is_settings") is True)
+            or "BaseSettings" in str(sc.get("old_signature") or "")
+            or "BaseSettings" in str(sc.get("new_signature") or "")
+        ):
             continue
 
         def _maybe_add(p_uri: str, via_txt: str, tier_val: str) -> None:
@@ -282,6 +271,7 @@ def run_contract_preflight(
     project_id: str, project_root: Path, query_service: GraphQueryService, target_rel_paths: set[str] | None = None,
     *, nodes: list[dict[str, Any]] | None = None, edges: list[dict[str, Any]] | None = None,
     head_snapshot: GitHeadSnapshot | None = None, touched_rel_paths: set[str] | None = None,
+    git_status: GitWorkingTreeStatus | None = None,
 ) -> dict[str, Any]:
     """Возвращает `{passed, bridge_coverage, unupdated_contract_partners, broken_bridges_vs_head, broken_callers_vs_head}`."""
     if nodes is None or edges is None:
@@ -292,15 +282,15 @@ def run_contract_preflight(
         effective_touched = set(touched_rel_paths)
         partner_touched = effective_touched
     else:
-        git_status = inspect_git_working_tree(project_root)
-        git_changed = set(git_status.changed_paths)
+        effective_git_status = git_status if git_status is not None else inspect_git_working_tree(project_root)
+        git_changed = set(effective_git_status.changed_paths)
         if target_rel_paths is not None:
             all_known = {str(n["rel_path"]) for n in nodes if n.get("node_type") == "File" and n.get("rel_path")} | git_changed
             prefs = [tp.rstrip("/") for tp in target_rel_paths if tp.rstrip("/")]
             effective_touched = set(target_rel_paths) | {
                 fp for fp in all_known if any(fp == pr or fp.startswith(pr + "/") for pr in prefs)
             }
-            for old_p, new_p in git_status.renamed_pairs:
+            for old_p, new_p in effective_git_status.renamed_pairs:
                 if old_p in effective_touched or new_p in effective_touched:
                     effective_touched.update((old_p, new_p))
             partner_touched = effective_touched | git_changed
@@ -309,7 +299,7 @@ def run_contract_preflight(
 
     code_touched = {rp for rp in effective_touched if Path(rp).suffix.lower() in (PY_EXTENSIONS | JS_TS_EXTENSIONS)}
     snap = head_snapshot if head_snapshot is not None else analyze_head_snapshot_and_diff(project_root, code_touched, nodes)
-    cached_payloads = _load_file_cache_payloads(query_service.db_path, project_id) if snap.has_head and snap.head_blobs else {}
+    cached_payloads = query_service.load_file_cache_payloads(project_id) if snap.has_head and snap.head_blobs else {}
 
     unupdated = _find_unupdated_contract_partners(snap.signature_changes, partner_touched, node_by_uri, edges)
     broken_bridges = _detect_broken_bridges_vs_head(project_root, snap, cached_payloads)

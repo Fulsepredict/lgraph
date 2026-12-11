@@ -1,5 +1,5 @@
 """
-MCP-сервер Lgraph v2.4.2 (на базе официального SDK `mcp` v2.x).
+MCP-сервер Lgraph v2.4.3 (на базе официального SDK `mcp` v2.x).
 
 Почему здесь 6 сфокусированных макро-инструментов с авто-проверкой диска (`is_project_disk_dirty`):
 1. ИИ-агент работает с проектом даже тогда, когда визуальное окно Lgraph закрыто (и фоновый Watchdog
@@ -29,13 +29,14 @@ from backend.core.config import (
     get_default_runtime_dir,
     validate_safe_project_root,
 )
+from backend.mcp_server.compact_serializer import format_compact_impact_json
 from backend.mcp_server.tool_helpers import (
     execute_inspect_or_search,
     execute_verify_guardrails_report,
 )
-from backend.storage.note_telemetry_store import normalize_note_target_uri
 from backend.storage.queries import GraphQueryService
 from backend.storage.repository import GraphRepository, compute_project_id
+from backend.storage.telemetry_store import compute_daily_git_task_key
 
 AGENT_NOTE_DEFAULT_TTL_DAYS: int = 90
 
@@ -65,7 +66,7 @@ def create_lgraph_mcp_server(runtime_dir: Path | None = None) -> MCPServer:
         title="Lgraph Architecture, Contract & Context Intelligence",
         version=LGRAPH_VERSION,
         instructions=(
-            "Протокол качества Lgraph v2.4.2: "
+            "Протокол качества Lgraph v2.4.3: "
             "1) ДО чтения сырых файлов незнакомого контура вызовите `get_context_pack` (проверяйте `OMITTED SUMMARY` и пометки `[STALE]` у заметок) или `inspect_node_or_search`. "
             "2) ПЕРЕД изменением API, IPC, схем данных или файлов красного контура вызовите `simulate_change_impact`. "
             "3) ПОСЛЕ правок обязательно вызовите `verify_architecture_rules`, проверьте блок `CONTRACT PREFLIGHT` (при правке контрактов повторно `simulate_change_impact`), а для новых C3-модулей (`c3://domain/<контейнер>/<папка>`) сохраните заметку через `save_architectural_note`."
@@ -104,6 +105,12 @@ def create_lgraph_mcp_server(runtime_dir: Path | None = None) -> MCPServer:
         try:
             safe_root = validate_safe_project_root(project_root)
             report = index_project_directory(safe_root, repo)
+            try:
+                pruned = repo.prune_missing_projects(exclude_project_id=str(report.get("project_id") or ""))
+                if pruned:
+                    report["pruned_ghost_projects"] = pruned
+            except Exception:
+                pass
             return json.dumps(report, ensure_ascii=False, indent=2)
         except ToolError:
             raise
@@ -143,6 +150,7 @@ def create_lgraph_mcp_server(runtime_dir: Path | None = None) -> MCPServer:
                             for x in (pack.get("omitted_symbols") or [])
                             if isinstance(x, dict) and x.get("uri")
                         ],
+                        task_key=compute_daily_git_task_key(root),
                     )
                 except Exception:
                     pass
@@ -196,7 +204,7 @@ def create_lgraph_mcp_server(runtime_dir: Path | None = None) -> MCPServer:
                 git_diff_text=git_diff_text,
             )
             report["auto_reindexed_from_disk"] = auto_reindexed
-            return json.dumps(report, ensure_ascii=False, indent=2)
+            return format_compact_impact_json(report)
         except ToolError:
             raise
         except (ValueError, FileNotFoundError) as exc:
@@ -241,19 +249,26 @@ def create_lgraph_mcp_server(runtime_dir: Path | None = None) -> MCPServer:
             if clean_risk and clean_risk not in ("low", "medium", "critical"):
                 raise ValueError("Параметр risk_level должен быть одним из: '', 'low', 'medium', 'critical'.")
             raw_uri = target_uri.strip()
-            canonical_uri = normalize_note_target_uri(raw_uri)
-            if not canonical_uri:
+            if not raw_uri:
                 raise ValueError("Параметр target_uri не может быть пустым.")
-            pid, _, _ = _resolve_or_auto_index(project_root_or_id)
+            pid, root, _ = _resolve_or_auto_index(project_root_or_id)
+            canonical_uri, exists_in_graph, suggestions = queries.resolve_note_target_uri(
+                pid, raw_uri, project_root=root
+            )
             queries.save_architectural_note(
                 project_id=pid,
-                target_uri=raw_uri,
+                target_uri=canonical_uri,
                 summary_ru=summary_ru,
                 risk_level=clean_risk,
                 provenance="agent",
                 ttl_days=AGENT_NOTE_DEFAULT_TTL_DAYS,
+                legacy_raw_uri=raw_uri,
             )
-            return f"Заметка успешно сохранена для `{canonical_uri}` и синхронизирована с поиском FTS5."
+            reply = f"Заметка успешно сохранена для `{canonical_uri}` и синхронизирована с поиском FTS5."
+            if not exists_in_graph:
+                suffix = f"; ближайшие узлы: {', '.join(suggestions)}" if suggestions else "."
+                reply += f"\n⚠️ Примечание: узел `{canonical_uri}` пока не найден в индексе{suffix}"
+            return reply
         except ToolError:
             raise
         except (ValueError, FileNotFoundError) as exc:
