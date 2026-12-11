@@ -1,4 +1,4 @@
-# 🧭 Полное руководство: 3-слойная система качества ИИ (`GEMINI.md` + `Lgraph v2.4.2` + `Independent Auditor`)
+# 🧭 Полное руководство: 3-слойная система качества ИИ (`GEMINI.md` + `Lgraph v2.4.3` + `Independent Auditor v2.1.0`)
 
 Это руководство описывает модульную систему управления качеством ИИ-агентов для **Google Antigravity 2.0**, **Cursor** и **Claude Code**.
 
@@ -13,11 +13,14 @@
    - Управляют **Коробкой из 3 передач сложности**:
      - *1-я передача (мелкая правка 1 безопасного файла):* точечное чтение -> правка -> проверка `verify_architecture_rules` (без бумажной бюрократии);
      - *2-я передача (фича / `>= 2` связанных модулей):* разведка `Lgraph` -> `Implementation Plan` -> реализация + автотесты + `verify_architecture_rules` + `CONTRACT PREFLIGHT`;
-     - *3-я передача (зона `CRITICAL`, сквозные контракты `UI <-> IPC <-> API`, миграции БД, конкурентность `asyncio`/потоков, автономный режим `/goal`):* плюс обязательная проверка **Независимым Red-Team Аудитором** с чистым контекстом до `0 P0, 0 P1`.
+     - *3-я передача (зона `CRITICAL`, сквозные контракты `UI <-> IPC <-> API`, миграции БД, конкурентность `asyncio`/потоков, автономный режим `/goal` и `/swarm`):* плюс обязательный замкнутый цикл проверки **Независимым Red-Team Аудитором** с чистым контекстом до `0 P0, 0 P1`.
 
 2. **Слой 2 — Два автономных глобальных плагина (`<USER_PLUGINS_DIR>/`):**
-   - **`lgraph-intelligence` (`v2.4.2`)** — поднимает локальный MCP-сервер **`lgraph`** (`run_mcp_server.py`, работает без `cwd` и при закрытом окне `Lgraph` — сверяет исходники, `lgraph.yaml` и `tsconfig*.json` / `jsconfig.json` на диске за `~2–4 мс`), хранит компактное правило `rules/AGENTS.md`, навык `system-intelligence` и опциональный хук телеметрии `hooks.json` (`"enabled": false` по умолчанию).
-   - **`independent-auditor`** — отдельный глобальный плагин **Независимого Red-Team Аудитора** с чистым контекстом (`Cold Plan Audit` и `Cold Code Audit` + профильные чек-листы `stack_checklists.md`). В `v2.4.2` дополнительно проверяет `preflight.passed`, `unupdated_contract_partners`, `broken_bridges_vs_head`, `bridge_coverage` и `[STALE]`-заметки. Включает жёсткий стоп-кран против бесконечных ревизий после достижения `0 P0, 0 P1`.
+   - **`lgraph-intelligence` (`v2.4.3`)** — поднимает локальный MCP-сервер **`lgraph`** (`run_mcp_server.py`, работает без `cwd` и при закрытом окне `Lgraph` — сверяет исходники, `lgraph.yaml` и `tsconfig*.json` / `jsconfig.json` на диске за `~2–4 мс`), хранит компактное правило `rules/AGENTS.md` (с 6-строчной шпаргалкой сигнатур всех 6 MCP-инструментов, чтобы не перечитывать `.json`-схемы после `/compact`), сжатый навык `system-intelligence` (`<= 800` токенов) и опциональный хук телеметрии `hooks.json` (`"enabled": false` по умолчанию).
+   - **`independent-auditor` (`v2.1.0`)** — отдельный глобальный плагин **Независимого Red-Team Аудитора** с чистым контекстом (`Cold Plan Audit` и `Cold Code Audit` + профильные чек-листы `stack_checklists.md`). В `v2.1.0` внедрён **замкнутый цикл свежего ре-аудита (Closed-Loop Zero-Context Re-Audit)**:
+     - жёсткая семантика 3 вердиктов: `СОГЛАСОВАНО` = строго `0 🔴 P0, 0 🟠 P1` (единственный допуск к сдаче); `УСЛОВНО СОГЛАСОВАНО` (`0 P0, >= 1 P1`) и `НЕ СОГЛАСОВАНО` (`>= 1 P0`) требуют исправлений и нового ре-аудита;
+     - явный запрет самоприёмки и запрет `send_message` старому аудитору — на каждый раунд запускается **новый** Read-Only `invoke_subagent` с `0`-контекстом и обязательным измерением **`D7. Регрессионный контроль правок`** (для `Round >= 2`), проверяющий компактный JSON `Lgraph v2.4.3` (`omitted_counts`, `preflight.passed`, `bridge_coverage`, `[STALE]`);
+     - раздельные бюджеты раундов (`Cold Plan Audit <= 2`, `Cold Code Audit <= 3`, `/goal <= 4`), стоп и эскалация пользователю при пинг-понге и жёсткая **заморозка кода/тестов/конфигов после `СОГЛАСОВАНО`** (без правок ради косметических `🟡 P2`; запись итогов в `.agent/MEMORY.md` разрешена).
 
 3. **Слой 3 — Локальный контур проекта (`lgraph.yaml` + `.agent/MEMORY.md <= 150` строк):**
    - Машинные инварианты (размеры файлов, запрет циклов, шлюзы, запрещённые конструкции) проверяются кодом `GuardrailEngine` с расходом **`0` токенов** и точностью **100%**.
@@ -33,31 +36,32 @@
 python scripts/install_antigravity_plugin.py
 ```
 
-Скрипт скопирует оба плагина в `%USERPROFILE%\.gemini\config\plugins\` (POSIX: `~/.gemini/config/plugins/`) и автоматически подставит локальный путь к Python, `run_mcp_server.py` в `mcp_config.json`, `scripts/lgraph_telemetry_hook.py` в `hooks.json` (сохраняя `"enabled": false`) и путь к `stack_checklists.md` в `independent-auditor`.
+Скрипт скопирует оба плагина (`lgraph-intelligence v2.4.3` и `independent-auditor v2.1.0`) в `%USERPROFILE%\.gemini\config\plugins\` (POSIX: `~/.gemini/config/plugins/`) и автоматически подставит локальный путь к Python, `run_mcp_server.py` в `mcp_config.json`, `scripts/lgraph_telemetry_hook.py` в `hooks.json` (сохраняя `"enabled": false`) и путь к `stack_checklists.md` в `independent-auditor`.
 
 ### Живая перезагрузка без рестарта приложения (Antigravity 2.0)
 1. Откройте панель **Skills & Customizations**.
-2. Найдите `lgraph-intelligence` (`customization://lgraph-intelligence`).
-3. Переключите тумблер **Выкл -> Вкл** (*Off -> On*) — Antigravity 2.0 сразу применит обновлённые правила, навык, `hooks.json` и перезапустит MCP-сервер `lgraph`.
+2. Найдите `lgraph-intelligence` (`customization://lgraph-intelligence`) и `independent-auditor` (`customization://independent-auditor`).
+3. Переключите тумблер **Выкл -> Вкл** (*Off -> On*) — Antigravity 2.0 сразу применит обновлённые правила, навыки, `hooks.json` и перезапустит MCP-сервер `lgraph`.
 
-### Опциональная телеметрия капсулы (`hooks.json`) и периметр (`LGRAPH_ALLOWED_ROOTS`)
-- **Телеметрия промахов капсулы (`I8`):** внутрипроцессный сбор `packed_uris / read_uris / edited_uris` в MCP работает всегда за `< 0.5 мс` без блокировки `lgraph.sqlite3` (запись идёт в отдельный файл `*_telemetry.sqlite3`). Чтобы также учитывать прямые вызовы `read_file` и `edit_file` агента, откройте установленный `<USER_PLUGINS_DIR>/lgraph-intelligence/hooks.json`, замените `"enabled": false` на `"enabled": true` и переключите `customization://lgraph-intelligence` **Выкл -> Вкл**.
-- **Белый список рабочих папок (`LGRAPH_ALLOWED_ROOTS`):** при необходимости ограничьте индексацию и чтение (включая обращения по `proj_<id>`) конкретными корнями, добавив переменную `LGRAPH_ALLOWED_ROOTS` в блок `env` файла `mcp_config.json` (разделитель `;` в Windows, `:` в POSIX). Системные/секретные директории и симлинки/NTFS Junctions заблокированы по умолчанию, при этом папки **OneDrive** поддерживаются корректно.
+### Хранилище, телеметрия (`hooks.json`) и периметр (`LGRAPH_ALLOWED_ROOTS`)
+- **Компактное хранилище (`v2.4.3`):** кэш `file_cache` сжимается через `zlib` (с защитой от decompression bomb), минифицированные/генерированные JS-бандлы (`*.min.js`, Vite/Webpack-чанки, однострочные бандлы `> 20 КБ`) автоматически отфильтровываются, а `open_or_index_project` безопасно очищает удалённые проекты-призраки из всех 7 таблиц.
+- **Телеметрия промахов капсулы (`I8`):** внутрипроцессный сбор `packed_uris / read_uris / edited_uris` в MCP работает за `< 0.5 мс` в отдельном файле `*_telemetry.sqlite3`, сбрасывается даже при полном `verify_architecture_rules` (без `only_paths`) и разделяет задачи по `YYYY-MM-DD:<sha7>` с поддержкой git worktree (`/swarm`). Чтобы учитывать также прямые вызовы `read_file` и `edit_file`, откройте `<USER_PLUGINS_DIR>/lgraph-intelligence/hooks.json`, замените `"enabled": false` на `"enabled": true` и перезапустите плагин.
+- **Белый список рабочих папок (`LGRAPH_ALLOWED_ROOTS`):** ограничьте индексацию и чтение конкретными корнями через переменную `LGRAPH_ALLOWED_ROOTS` в `env` файла `mcp_config.json` (разделитель `;` в Windows, `:` в POSIX). Системные/секретные директории и симлинки/NTFS Junctions заблокированы по умолчанию; папки **OneDrive** поддерживаются корректно.
 
 ---
 
-## 3. Шпаргалка по 6 инструментам MCP-сервера `lgraph` (`v2.4.2`, Вариант А)
+## 3. Шпаргалка по 6 инструментам MCP-сервера `lgraph` (`v2.4.3`)
 
-Набор и сигнатуры всех **6 публичных MCP-инструментов** сохранены на 100% без ломки совместимости, при этом в них встроены `CONTRACT PREFLIGHT`, `OMITTED SUMMARY`, `bridge_coverage` и контроль устаревания заметок:
+Набор и сигнатуры всех **6 публичных MCP-инструментов** сохранены на 100% без ломки совместимости (краткая 6-строчная шпаргалка параметров также встроена в `rules/AGENTS.md`):
 
-| Инструмент | Когда вызывает агент | Что возвращает и чем защищает (`v2.4.2`) |
+| Инструмент и параметры | Когда вызывает агент | Что возвращает и чем защищает (`v2.4.3`) |
 | :--- | :--- | :--- |
-| `get_context_pack` | **В начале задачи** (до чтения сырых файлов) | Сжатую капсулу строго в калиброванном `token_budget`: активные правила, заметки `C3`/`C4` с приоритетом `CRITICAL` и метками `[STALE: ...]`, мосты, символы по направленному `PageRank` (`impact:` / `understand:`, seeds из `git diff` / `traceback`) и подвал **`OMITTED SUMMARY`** |
-| `inspect_node_or_search` | Для точечного осмотра **1 файла/функции** или поиска | Полный техпаспорт узла с соседями и мостами (с авто-канонизацией `c3://domain/...`) либо мгновенный поиск `SQLite FTS5` + неблокирующая телеметрия чтения |
-| `simulate_change_impact` | **Перед правкой** и при изменении контрактов **после правки** | Двусторонний радиус зацепления (`Frontend <-> Backend`, без эвристического шума), `signature_changes` (включая поля `BaseModel` / `SQLModel` / `TypedDict` / `@dataclass`), метрика **`bridge_coverage`**, объект **`preflight`** (`passed`, `unupdated_contract_partners`, `broken_bridges_vs_head`, `broken_callers_vs_head`) и `red_zone_touched` |
-| `verify_architecture_rules` | **Обязательно после написания кода** (и внутри Аудитора) | Вердикт `✅ ALL GUARDRAILS PASSED` или `❌ GUARDRAIL VIOLATIONS FOUND (N)` + отдельный блок **`📋 CONTRACT PREFLIGHT`** в конце отчёта (без искажения счётчика правил `lgraph.yaml`) и защиту `NO FILES MATCHED FILTER` |
-| `save_architectural_note` | После создания **нового модуля** (`c3://domain/<контейнер>/<папка>`) или критического шлюза | Сохраняет русскоязычный паспорт в `architectural_notes` со штампом `target_signature_hash`, `provenance="agent"` и `ttl_days=90` для автоматической подсветки `[STALE]` при изменении кода |
-| `open_or_index_project` | При первом открытии проекта или запросе полной сводки | Полную статистику узлов, связей, межъязыковых мостов и **`bridge_coverage`** |
+| `get_context_pack(project_root_or_id, focus_queries?, token_budget?)` | **В начале задачи** (до чтения сырых файлов) | Сжатую капсулу в `token_budget`: активные правила, заметки `C3`/`C4` (`CRITICAL` первыми, метки `[STALE: ...]`), мосты, символы по направленному `PageRank` (`impact:` / `understand:`, seeds из `git diff` / `traceback`) и подвал **`OMITTED SUMMARY`** |
+| `inspect_node_or_search(project_root_or_id, query_or_uri, max_depth?)` | Для точечного осмотра **1 файла/функции** или поиска | Компактный JSON (`<= 7.2 КБ` с `omitted_counts`): техпаспорт узла с соседями и мостами либо поиск `SQLite FTS5` по символам, константам `UPPER_CASE`, `__all__` и 100% маршрутов HTTP/IPC (включая backend-only FastAPI) + `"hint"` при пустом результате |
+| `simulate_change_impact(project_root_or_id, target_uris_or_paths?, git_diff_text?)` | **Перед правкой** и при изменении контрактов **после правки** | Компактный JSON (`<= 6 500` симв. / `<= 7.2 КБ` UTF-8, `0` сбросов в `output.txt`, все `17` ключей + `omitted_counts`): двусторонние мосты, `signature_changes`, **`bridge_coverage`**, чистый **`preflight`** (без ложных тревог на FastAPI `Depends`/`Security` и `BaseSettings`) и `red_zone_touched` |
+| `verify_architecture_rules(project_root_or_id, only_paths?)` | **Обязательно после написания кода** (и внутри Аудитора) | Вердикт `✅ ALL GUARDRAILS PASSED` или `❌ GUARDRAIL VIOLATIONS FOUND (N)`, блок **`📋 CONTRACT PREFLIGHT`**, защиту `NO FILES MATCHED FILTER` и сброс телеметрии `YYYY-MM-DD:<sha7>` даже без `only_paths` |
+| `save_architectural_note(project_root_or_id, target_uri, summary_ru, risk_level?)` | После создания **нового модуля** (`c3://domain/<контейнер>/<папка>`) или критического файла | Авто-нормализует относительные пути (`#L10-L20`, `File`, `DomainModule`), сохраняет паспорт со структурными штампами для символов, `File` и `DomainModule` (`provenance="agent"`, `ttl_days=90`) и защитой от перезаписи и ложного `[STALE]` |
+| `open_or_index_project(project_root)` | При первом открытии проекта или запросе полной сводки | Полную статистику узлов, связей, **`bridge_coverage`**, сжатый `zlib`-кэш и автоматическую очистку проектов-призраков (`pruned_ghost_projects`) |
 
 ---
 
