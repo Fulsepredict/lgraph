@@ -21,6 +21,7 @@ from backend.analyzers.code_graph.call_and_contract_helpers import (
     build_python_contract_info,
     extract_python_fn_type_refs,
 )
+from backend.analyzers.code_graph.py_ast_extras import extract_python_module_search_tokens
 from backend.core.models import (
     GraphNodeRecord, NodeType, RiskLevel, build_canonical_uri,
     compute_text_hash, redact_inline_secrets, wrap_untrusted_code_doc,
@@ -190,6 +191,11 @@ def parse_python_file(rel_path: str, source_bytes: bytes, file_risk: RiskLevel) 
             sub = str(rt["path"])
             rt["path"] = f"{local_pref}/{sub.lstrip('/')}" if sub else local_pref
 
+    # Строго после применения `local_router_prefixes`, чтобы маршруты содержали полный префикс роутера
+    result.nodes[0].meta["search_tokens"] = extract_python_module_search_tokens(
+        root, source_bytes, result.fastapi_routes
+    )
+
     for match in _ROUTER_PREFIX_RE.finditer(full_text):
         router_var = match.group(1)
         prefix = match.group(2) or ""
@@ -249,7 +255,10 @@ def _process_top_or_class_item(
                 c4_level=4, risk_level=file_risk, signature=sig, signature_hash=sig_hash,
                 body_hash=compute_text_hash(_node_text(body_node, source_bytes)),
                 summary_ru=_extract_docstring(body_node, source_bytes), parent_uri=parent_uri,
-                meta={"bases": super_txt, "is_pydantic": is_pydantic, "is_dataclass": is_dataclass},
+                meta={
+                    "bases": super_txt, "is_pydantic": is_pydantic,
+                    "is_dataclass": is_dataclass, "is_settings": "BaseSettings" in super_txt,
+                },
             )
         )
         result.type_refs.extend((cls_uri, ref) for ref in field_refs)

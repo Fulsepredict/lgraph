@@ -15,6 +15,15 @@ from typing import Any
 
 from tree_sitter import Node
 
+from backend.analyzers.code_graph.py_ast_extras import (
+    _PY_CONTRACT_BASES,
+    _PY_IGNORED_TYPES,
+    _collect_py_type_refs,
+    _dedupe,
+    _named,
+    _txt,
+    extract_python_fn_type_refs,
+)
 from backend.core.models import (
     ConfidenceTier,
     EdgeType,
@@ -24,17 +33,6 @@ from backend.core.models import (
 )
 
 _DATACLASS_DEC_RE = re.compile(r"^@(?:[A-Za-z_][A-Za-z0-9_]*\.)?dataclass(?:\s*\(|\s*$)")
-_FORWARD_REF_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*$")
-_PY_CONTRACT_BASES: tuple[str, ...] = ("BaseModel", "SQLModel", "TypedDict", "BaseSettings")
-
-_PY_IGNORED_TYPES: frozenset[str] = frozenset(
-    "int str float bool bytes bytearray dict list set tuple frozenset object type None Any Optional "
-    "Union Literal Annotated Sequence Mapping MutableMapping Iterable Iterator Callable Coroutine "
-    "Awaitable Final ClassVar Self Generic TypeVar Protocol NamedTuple TypedDict BaseModel SQLModel "
-    "BaseSettings Path UUID Decimal datetime date time timedelta Request Response BackgroundTasks "
-    "Depends Query Body Header Cookie Form File UploadFile HTTPException WebSocket APIRouter FastAPI "
-    "Exception BaseException".split()
-)
 _TS_IGNORED_TYPES: frozenset[str] = frozenset(
     "Promise Array ReadonlyArray Record Partial Required Readonly Pick Omit Exclude Extract NonNullable "
     "ReturnType Parameters Awaited Map Set WeakMap WeakSet Date RegExp Error Function Object String "
@@ -43,17 +41,6 @@ _TS_IGNORED_TYPES: frozenset[str] = frozenset(
     "ChangeEvent FormEvent KeyboardEvent RefObject MutableRefObject Dispatch SetStateAction "
     "CSSProperties unknown any void never".split()
 )
-
-
-def _txt(node: Node | None, source_bytes: bytes) -> str:
-    return source_bytes[node.start_byte : node.end_byte].decode("utf-8", errors="replace") if node else ""
-
-
-def _named(node: Node | None) -> list[Node]:
-    """Безопасный обход дочерних узлов в обход C-дефекта `.named_children` в tree-sitter 0.26."""
-    if node is None or node.child_count == 0:
-        return []
-    return [c for c in node.children if c.is_named]
 
 
 def uri_lang_family(uri: str) -> str:
@@ -67,38 +54,6 @@ def uri_lang_family(uri: str) -> str:
 def is_dataclass_decorator(dec_text: str) -> bool:
     """Распознаёт `@dataclass` и `@dataclasses.dataclass(...)`."""
     return bool(_DATACLASS_DEC_RE.match(dec_text.strip()))
-
-
-def _dedupe(items: list[str], exclude: str = "") -> list[str]:
-    seen: set[str] = set()
-    return [x for x in items if x and x != exclude and not (x in seen or seen.add(x))]
-
-
-def _collect_py_type_refs(root: Node | None, source_bytes: bytes, out: list[str]) -> None:
-    if root is None:
-        return
-    stack: list[Node] = [root]
-    while stack:
-        cur = stack.pop()
-        if cur.type == "attribute":
-            full = _txt(cur, source_bytes).strip()
-            if full and full.rsplit(".", 1)[-1] not in _PY_IGNORED_TYPES and _FORWARD_REF_RE.match(full):
-                out.append(full)
-            continue
-        if cur.type == "identifier":
-            ident = _txt(cur, source_bytes).strip()
-            if ident and ident not in _PY_IGNORED_TYPES:
-                out.append(ident)
-            continue
-        if cur.type == "string":
-            raw = _txt(cur, source_bytes).strip().strip("\"'")
-            short = raw.rsplit(".", 1)[-1]
-            if raw and short not in _PY_IGNORED_TYPES and _FORWARD_REF_RE.match(raw) and short[:1].isupper():
-                out.append(raw)
-            continue
-        sub = _named(cur)
-        if sub:
-            stack.extend(reversed(sub))
 
 
 def _collect_ts_type_refs(root: Node | None, source_bytes: bytes, out: list[str]) -> None:
@@ -126,7 +81,7 @@ def build_python_contract_info(
     cls_name: str, super_txt: str, decorators_text: list[str], body_node: Node | None, source_bytes: bytes
 ) -> tuple[bool, bool, bool, str, str, list[str]]:
     """
-    Классифицирует `BaseModel`/`SQLModel`/`TypedDict`/`BaseSettings`/`@dataclass` и включает
+    Классифицирует `BaseModel`/`SQLModel`/`TypedDict`/`@dataclass` и включает
     канонические объявления полей (`name: annotation`) в `signature_hash`.
     """
     is_pydantic = any(b in super_txt for b in _PY_CONTRACT_BASES)
@@ -176,11 +131,6 @@ def _extract_fn_param_and_return_refs(
                 stack.extend(reversed(sub))
     collector(fn_node.child_by_field_name("return_type"), source_bytes, refs)
     return _dedupe(refs)
-
-
-def extract_python_fn_type_refs(fn_node: Node, source_bytes: bytes) -> list[str]:
-    """Извлекает ссылки на типы из параметров и типа возврата Python-функции."""
-    return _extract_fn_param_and_return_refs(fn_node, source_bytes, "type", _collect_py_type_refs)
 
 
 def extract_ts_fn_type_refs(fn_node: Node, source_bytes: bytes) -> list[str]:

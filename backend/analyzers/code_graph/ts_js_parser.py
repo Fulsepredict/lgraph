@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 from dataclasses import dataclass, field
 from typing import Any
@@ -21,6 +22,13 @@ from backend.analyzers.code_graph.call_and_contract_helpers import (
     extract_ts_fn_type_refs,
     extract_ts_symbol_imports,
     extract_ts_type_decl_refs,
+)
+from backend.analyzers.code_graph.py_ast_extras import (
+    MAX_SEARCH_TOKENS,
+    UPPER_CONST_RE,
+    _named as _named_children,
+    _txt as _node_text,
+    sanitize_search_tokens,
 )
 from backend.analyzers.code_graph.ts_js_call_helpers import scan_js_call_expressions
 from backend.core.models import (
@@ -42,6 +50,16 @@ _TS_PARSER = Parser(TS_LANGUAGE)
 _TSX_PARSER = Parser(TSX_LANGUAGE)
 _JS_TS_PARSE_LOCK = threading.Lock()
 
+_JS_IPC_CALLEES: frozenset[str] = frozenset({
+    "ipcRenderer.invoke", "ipcRenderer.send", "electron.ipcRenderer.invoke",
+    "ipcMain.handle", "ipcMain.on", "electron.ipcMain.handle", "electron.ipcMain.on",
+    "ipcRenderer.on", "ipcRenderer.once", "electron.ipcRenderer.on",
+})
+_JS_AXIOS_RE = re.compile(r"(?:^|\.)axios\.(get|post|put|delete|patch)$")
+_JS_CUSTOM_FETCH_RE = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*Fetch$")
+_JS_LEADING_BASE_RE = re.compile(r"^\$\{[^}]*(?:url|host|origin|base|server|endpoint)[^}]*\}", re.IGNORECASE)
+_JS_TEMPLATE_INTERP_RE = re.compile(r"\$\{[^}]+\}")
+
 
 @dataclass(slots=True)
 class JsTsFileParseResult:
@@ -53,19 +71,6 @@ class JsTsFileParseResult:
     symbol_imports: dict[str, str] = field(default_factory=dict)
     raw_call_sites: list[dict[str, Any]] = field(default_factory=list)
     has_redacted_secret: bool = False
-
-
-def _node_text(node: Node | None, source_bytes: bytes) -> str:
-    if node is None:
-        return ""
-    return source_bytes[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
-
-
-def _named_children(node: Node | None) -> list[Node]:
-    """Безопасный обход именованных дочерних узлов в обход C-дефекта `.named_children` в tree-sitter 0.26."""
-    if node is None or node.child_count == 0:
-        return []
-    return [c for c in node.children if c.is_named]
 
 
 def _select_parser_and_scheme(rel_path: str) -> tuple[Parser, str]:
@@ -102,6 +107,7 @@ def parse_js_ts_file(rel_path: str, source_bytes: bytes, file_risk: RiskLevel) -
         )
     )
 
+    upper_consts: list[str] = []
     for child in _named_children(root):
         actual = child
         if child.type == "export_statement":
@@ -113,6 +119,7 @@ def parse_js_ts_file(rel_path: str, source_bytes: bytes, file_risk: RiskLevel) -
                     "interface_declaration",
                     "type_alias_declaration",
                     "lexical_declaration",
+                    "variable_declaration",
                 ):
                     actual = sub
                     break
@@ -197,6 +204,8 @@ def parse_js_ts_file(rel_path: str, source_bytes: bytes, file_risk: RiskLevel) -
                 if decl.type != "variable_declarator":
                     continue
                 var_name = _node_text(decl.child_by_field_name("name"), source_bytes).strip()
+                if var_name and UPPER_CONST_RE.match(var_name):
+                    upper_consts.append(var_name)
                 val_node = decl.child_by_field_name("value")
                 # Поддержка обёрток React (`memo(...)`, `React.memo(...)`, `forwardRef(...)`, `observer(...)`)
                 if val_node and val_node.type == "call_expression":
@@ -248,7 +257,44 @@ def parse_js_ts_file(rel_path: str, source_bytes: bytes, file_risk: RiskLevel) -
     )
     if calls_had_secret:
         result.has_redacted_secret = True
+    route_tokens = _extract_js_route_tokens(result.raw_call_sites)
+    merged_tokens = sanitize_search_tokens(upper_consts + route_tokens, limit=None)
+    if len(merged_tokens) > MAX_SEARCH_TOKENS:
+        merged_tokens = sanitize_search_tokens(route_tokens + upper_consts, limit=MAX_SEARCH_TOKENS)
+    result.nodes[0].meta["search_tokens"] = merged_tokens
     return result
+
+
+def _extract_js_route_tokens(raw_call_sites: list[dict[str, Any]]) -> list[str]:
+    """Извлекает статические HTTP-маршруты и каналы Electron IPC из `raw_call_sites` для FTS5."""
+    tokens: list[str] = []
+    for cs in raw_call_sites:
+        if cs.get("first_arg_type") not in ("string", "template_string"):
+            continue
+        callee = str(cs.get("callee") or "")
+        arg_raw = str(cs.get("first_arg_raw") or "").strip("\"'` ")
+        if not arg_raw or callee == "require":
+            continue
+        if callee in _JS_IPC_CALLEES or callee == "webContents.send" or callee.endswith(".webContents.send"):
+            if "${" not in arg_raw and len(arg_raw) <= 120:
+                tokens.append(arg_raw)
+            continue
+        short = callee.rsplit(".", 1)[-1]
+        if not (
+            callee in ("fetch", "window.fetch", "globalThis.fetch")
+            or _JS_AXIOS_RE.search(callee)
+            or _JS_CUSTOM_FETCH_RE.match(short)
+            or (arg_raw.startswith("/api/") and " " not in arg_raw)
+        ):
+            continue
+        cleaned = _JS_LEADING_BASE_RE.sub("", arg_raw)
+        cleaned = re.sub(r"^https?://[^/]+", "", cleaned).split("?", 1)[0].split("#", 1)[0]
+        cleaned = _JS_TEMPLATE_INTERP_RE.sub("{param}", cleaned)
+        if cleaned.startswith("/") and len(cleaned) <= 160:
+            segs = [s for s in cleaned.split("/") if s]
+            if any(s != "{param}" for s in segs):
+                tokens.append("/" + "/".join(segs))
+    return tokens
 
 
 def _extract_js_function(

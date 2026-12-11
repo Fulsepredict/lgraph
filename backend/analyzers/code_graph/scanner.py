@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.analyzers.bridge_linker.linker import (
+    build_server_http_endpoints,
     link_cross_language_bridges_with_coverage,
     load_project_lgraph_config,
 )
@@ -38,6 +39,10 @@ from backend.analyzers.code_graph.disk_state import (
     load_ignore_globs,
 )
 from backend.analyzers.code_graph.import_resolver import resolve_js_ts_imports, resolve_python_imports
+from backend.analyzers.code_graph.py_ast_extras import (
+    attach_route_search_tokens,
+    compute_file_structural_hash,
+)
 from backend.analyzers.code_graph.ts_js_parser import JsTsFileParseResult, parse_js_ts_file
 from backend.analyzers.code_graph.ts_python_parser import PythonFileParseResult, parse_python_file
 from backend.core.config import PARSER_SCHEMA_VERSION, get_project_index_lock, validate_safe_project_root
@@ -45,24 +50,8 @@ from backend.core.models import (
     EdgeType, GraphEdgeRecord, GraphNodeRecord, GuardrailRuleSpec,
     NodeType, RiskLevel, compute_sha256_bytes, redact_inline_secrets,
 )
+from backend.storage.cache_codec import redact_payload_values
 from backend.storage.repository import GraphRepository
-
-
-def _redact_payload_values(obj: Any) -> tuple[Any, bool]:
-    """Гарантирует отсутствие сырых секретов в любых строковых полях AST-кэша перед `json.dumps`."""
-    if isinstance(obj, str):
-        return redact_inline_secrets(obj)
-    if isinstance(obj, (list, tuple)):
-        pairs = [_redact_payload_values(x) for x in obj]
-        return [v for v, _ in pairs], any(f for _, f in pairs)
-    if isinstance(obj, dict):
-        out: dict[str, Any] = {}
-        found = False
-        for k, val in obj.items():
-            v, f = (val, False) if k in ("node_type", "risk_level", "lang") else _redact_payload_values(val)
-            out[k], found = v, (found or f)
-        return out, found
-    return obj, False
 
 
 def _extract_guardrail_specs_from_yaml(project_root: Path) -> list[GuardrailRuleSpec]:
@@ -218,7 +207,7 @@ def _index_project_locked(
                     "router_includes": [],
                     "js_call_sites": js_res.raw_call_sites,
                 }
-            payload, payload_sec = _redact_payload_values(payload)
+            payload, payload_sec = redact_payload_values(payload)
             if payload_sec:
                 had_secret = True
             if had_secret:
@@ -247,6 +236,8 @@ def _index_project_locked(
         file_node = restored_nodes[0]
         file_node.parent_uri = c3_pair[0]
         file_node.pattern_tag = pat_title
+        file_node.signature_hash = compute_file_structural_hash(restored_nodes, sha)
+        file_node.body_hash = sha[:16]
         if not file_node.summary_ru:
             file_node.summary_ru = pat_desc
         if had_secret:
@@ -295,7 +286,7 @@ def _index_project_locked(
                 "line_count": int(file_node.meta.get("line_count", 0)),
                 "language": payload["lang"],
                 "has_redacted_secret": had_secret,
-                "cached_payload_json": json.dumps(payload, ensure_ascii=False),
+                "cached_payload_json": json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
             }
         )
 
@@ -317,6 +308,9 @@ def _index_project_locked(
     )
     all_nodes.extend(bridge_nodes)
     code_edges.extend(bridge_edges)
+    attach_route_search_tokens(
+        all_nodes, bridge_edges, build_server_http_endpoints(py_routes_by_file, py_router_includes)
+    )
 
     c_nodes, c_edges = build_c1_to_c3_hierarchy_and_rollups(
         project_name=str(proj_row["name"]), file_nodes=file_nodes, code_edges=code_edges,

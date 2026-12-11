@@ -13,6 +13,7 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import os
+import re
 from pathlib import Path
 
 from backend.core.config import (
@@ -30,6 +31,48 @@ JS_TS_EXTENSIONS: frozenset[str] = frozenset({".js", ".cjs", ".mjs", ".jsx", ".t
 CONFIG_WATCH_FILES: tuple[str, ...] = ("lgraph.yaml", ".lgraphignore", ".projectgraphignore")
 TS_CONFIG_WATCH_DIRS: tuple[str, ...] = ("", "frontend", "client", "web", "app")
 TS_CONFIG_WATCH_FILES: tuple[str, ...] = ("tsconfig.app.json", "tsconfig.json", "jsconfig.json")
+
+_MINIFIED_JS_SUFFIXES: tuple[str, ...] = (".min.js", ".min.mjs", ".bundle.js")
+_MINIFIED_JS_PROBE_EXTS: frozenset[str] = frozenset({".js", ".mjs", ".cjs"})
+_HASHED_JS_CHUNK_RE = re.compile(
+    r"(?i)(?:/|^)assets/(?:index|vendor|chunk|app)-([A-Za-z0-9_-]{6,})\.(?:m?js)$"
+)
+MINIFIED_JS_MIN_BYTES: int = 20_480
+MINIFIED_JS_PROBE_BYTES: int = 4096
+MINIFIED_JS_MAX_AVG_LINE: float = 400.0
+
+
+def is_minified_or_generated_js(rel_path: str, fpath: Path, size_bytes: int) -> bool:
+    """
+    Отсекает минифицированные и сгенерированные JS-бандлы (`*.min.js`, `*.bundle.js`,
+    `**/assets/www/**`, Vite/Webpack-чанки с хэшем и крупные однострочники `> 20 КБ`).
+    """
+    norm = normalize_rel_path(rel_path)
+    lower = norm.lower()
+    if lower.endswith(_MINIFIED_JS_SUFFIXES) or "/assets/www/" in f"/{lower}":
+        return True
+
+    m = _HASHED_JS_CHUNK_RE.search(norm)
+    if m:
+        chunk_hash = m.group(1)
+        has_digit = any(ch.isdigit() for ch in chunk_hash)
+        has_mixed_case = any(ch.isupper() for ch in chunk_hash) and any(ch.islower() for ch in chunk_hash)
+        if has_digit or has_mixed_case:
+            return True
+
+    if fpath.suffix.lower() in _MINIFIED_JS_PROBE_EXTS and size_bytes > MINIFIED_JS_MIN_BYTES:
+        try:
+            with fpath.open("rb") as fh:
+                # Берём пробу из середины файла, чтобы обойти многострочные лицензионные баннеры в шапке
+                fh.seek(max(0, size_bytes // 2 - MINIFIED_JS_PROBE_BYTES // 2))
+                sample = fh.read(MINIFIED_JS_PROBE_BYTES)
+        except OSError:
+            return False
+        if sample:
+            avg_line_len = len(sample) / max(1, sample.count(b"\n") + 1)
+            if avg_line_len > MINIFIED_JS_MAX_AVG_LINE:
+                return True
+    return False
 
 
 def load_ignore_globs(project_root: Path) -> list[str]:
@@ -122,6 +165,8 @@ def iter_trackable_source_files(
 
             rel_path = normalize_rel_path(str(fpath.relative_to(project_root)))
             if ignore_globs and any(fnmatch.fnmatch(rel_path, g) for g in ignore_globs):
+                continue
+            if is_minified_or_generated_js(rel_path, fpath, int(st.st_size)):
                 continue
 
             collected.append((rel_path, fpath, int(st.st_mtime_ns), int(st.st_size)))

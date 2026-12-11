@@ -17,6 +17,7 @@ from backend.core.models import (
     GraphNodeRecord,
     NodeType,
     RiskLevel,
+    compute_text_hash,
     normalize_rel_path,
 )
 
@@ -191,8 +192,9 @@ def build_c1_to_c3_hierarchy_and_rollups(
             GraphEdgeRecord(src_uri=proj_uri, dst_uri=c2_uri, edge_type=EdgeType.CONTAINS)
         )
 
-    # Рассчитываем максимальный риск файлов внутри каждого бизнес-модуля C3
+    # Рассчитываем максимальный риск и структурный хэш файлов внутри каждого бизнес-модуля C3
     domain_risk_rank: dict[str, RiskLevel] = {}
+    domain_file_sigs: dict[str, list[str]] = {}
     rank_order = {RiskLevel.LOW: 0, RiskLevel.MEDIUM: 1, RiskLevel.CRITICAL: 2}
     for fnode in file_nodes:
         d_uri = file_to_domain.get(fnode.uri)
@@ -200,6 +202,7 @@ def build_c1_to_c3_hierarchy_and_rollups(
             cur = domain_risk_rank.get(d_uri, RiskLevel.LOW)
             if rank_order[fnode.risk_level] > rank_order[cur]:
                 domain_risk_rank[d_uri] = fnode.risk_level
+            domain_file_sigs.setdefault(d_uri, []).append(f"{fnode.uri}:{fnode.signature_hash}")
 
     for d_uri, (d_title, sample_rel_path) in domains_meta.items():
         c2_uri = domain_to_container[d_uri]
@@ -208,6 +211,8 @@ def build_c1_to_c3_hierarchy_and_rollups(
         effective_risk = domain_risk_rank.get(d_uri, inferred_risk)
         has_subdir = "/" in norm_sample
         c3_rel = norm_sample.rsplit("/", 1)[0] if has_subdir else norm_sample
+        sig_entries = sorted(domain_file_sigs.get(d_uri, []))
+        domain_sig_hash = compute_text_hash("\n".join(sig_entries)) if sig_entries else ""
         extra_nodes.append(
             GraphNodeRecord(
                 uri=d_uri,
@@ -216,6 +221,7 @@ def build_c1_to_c3_hierarchy_and_rollups(
                 rel_path=c3_rel,
                 c4_level=3,
                 risk_level=effective_risk,
+                signature_hash=domain_sig_hash,
                 summary_ru=pat_desc,
                 pattern_tag=pat_title,
                 parent_uri=c2_uri,
