@@ -103,6 +103,11 @@ def _locate_git_dirs(project_root: Path) -> tuple[Path, Path] | None:
     return (git_dir, common_dir) if common_dir is not None else None
 
 
+def locate_safe_git_dirs(project_root: Path) -> tuple[Path, Path] | None:
+    """Публичный валидатор `.git` (блокирует симлинки, NTFS Junctions и UNC/SMB в `gitdir:`/`commondir`)."""
+    return _locate_git_dirs(project_root)
+
+
 def _read_packed_ref_sha(common_dir: Path, ref_name: str) -> str | None:
     pfile, violated = _safe_child_file(common_dir, ("packed-refs",))
     if violated or pfile is None:

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="fortressShieldBg" x1="22" y1="14" x2="106" y2="114" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#27272A"/>
+      <stop offset="100%" stop-color="#111114"/>
+    </linearGradient>
+    <linearGradient id="fortressRuby" x1="36" y1="28" x2="94" y2="102" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FB7185"/>
+      <stop offset="52%" stop-color="#E11D48"/>
+      <stop offset="100%" stop-color="#9F1239"/>
+    </linearGradient>
+  </defs>
+  <!-- Внешний щит с полями ~10% (14..114), контрастный и на светлом, и на тёмном фоне -->
+  <path d="M64 14L107 31V61C107 87 89 105 64 114C39 105 21 87 21 61V31L64 14Z" fill="url(#fortressShieldBg)" stroke="#71717A" stroke-width="3.5" stroke-linejoin="round"/>
+  <!-- Внутренний рубиновый контур крепостного щита -->
+  <path d="M64 22L99 36V60.5C99 81.8 84.5 97.2 64 105.5C43.5 97.2 29 81.8 29 60.5V36L64 22Z" stroke="url(#fortressRuby)" stroke-width="2" stroke-opacity="0.8" stroke-linejoin="round"/>
+  <!-- Зубчатая башня крепости (3 мерлона + бастион) -->
+  <path d="M44 41H52V49H59V41H69V49H76V41H84V57L81 61V84H47V61L44 57V41Z" fill="url(#fortressRuby)"/>
+  <!-- Внутренняя арка ворот и знак пройденного шлюза сертификации -->
+  <path d="M57 84V70C57 66.134 60.134 63 64 63C67.866 63 71 66.134 71 70V84H57Z" fill="#141417"/>
+  <path d="M53 55.5L61.5 63.5L76.5 48.5" stroke="#F4F4F5" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

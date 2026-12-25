@@ -1,8 +1,8 @@
 <div align="center">
   <img src="frontend/public/logo.png" alt="Lgraph Logo" width="96" height="96" />
-  <h1>Lgraph v2.4.2</h1>
-  <p><strong>Visual Architecture Map, Cross-Language Contract Preflight &amp; Zero-Bloat MCP Intelligence for AI Coding Agents</strong></p>
-  <p><em>Визуальная карта архитектуры, контрактный префлайт межъязыковых мостов и автономный MCP-сервер сжатия контекста для нейросетей (Antigravity, Cursor, Claude Code)</em></p>
+  <h1>Lgraph v2.4.3</h1>
+  <p><strong>Visual Architecture Map, Cross-Language Contract Preflight, Zero-Bloat MCP &amp; Pre-Prod Fortress Audit for AI Agents</strong></p>
+  <p><em>Визуальная карта архитектуры, контрактный префлайт межъязыковых мостов, автономный MCP-сервер сжатия контекста и экосистема из 3 плагинов контроля качества для нейросетей (Antigravity, Cursor, Claude Code)</em></p>
 </div>
 
 ---
@@ -37,7 +37,7 @@ SETUP.bat
 1. Создаст `backend\venv` и установит зависимости Python (`tree-sitter`, `fastapi`, `mcp`, `pyyaml`).
 2. Соберёт десктопный интерфейс `frontend/dist`.
 3. Сгенерирует нативную многослойную иконку `logo.ico`, создаст ярлык **`Lgraph`** на Рабочем столе и зарегистрирует команду терминала **`lgraph`**.
-4. Установит плагины **`lgraph-intelligence`** и **`independent-auditor`** в `%USERPROFILE%\.gemini\config\plugins\`.
+4. Установит 3 плагина экосистемы (`lgraph-intelligence v2.4.3`, `independent-auditor v2.1.0` и `prod-fortress-auditor v2.1.0`) в `%USERPROFILE%\.gemini\config\plugins\`.
 
 ### Как открывать проекты в 1 клик
 - **С Рабочего стола:** дважды кликните по ярлыку **`Lgraph`** (или файлу `START_APP.bat`).
@@ -52,16 +52,19 @@ SETUP.bat
 | Инструмент | Назначение |
 | :--- | :--- |
 | `get_context_pack` | Сжатая капсула контекста (`token_budget=2500`): 3-корзинная оценка токенов, секция `OMITTED SUMMARY`, `seeds` из `git diff`/traceback, демпфирование хабов, режимы `impact:`/`understand:` и кэш ревизии PPR |
-| `inspect_node_or_search` | Точный техпаспорт файла/функции с соседями и мостами либо мгновенный полнотекстовый поиск `SQLite FTS5` |
-| `simulate_change_impact` | Двусторонний радиус взрыва, `CONTRACT PREFLIGHT` (`unupdated_contract_partners`, `broken_bridges_vs_head`, `broken_callers_vs_head`), метрика `bridge_coverage` и проверка красного контура (`CRITICAL`) |
+| `inspect_node_or_search` | Точный техпаспорт файла/функции с соседями и мостами либо мгновенный полнотекстовый поиск `SQLite FTS5` (включая `UPPER_CASE`-константы, `__all__` и маршруты `APIRouter`) |
+| `simulate_change_impact` | Компактный (`<= 7.2 KB` UTF-8 с `omitted_counts`) двусторонний радиус взрыва, `CONTRACT PREFLIGHT`, метрика `bridge_coverage` и проверка красного контура (`CRITICAL`) |
 | `verify_architecture_rules` | Машинная проверка 5 предикатов `GuardrailEngine`, сводка `CONTRACT PREFLIGHT` и защита от опечаток в `only_paths` (`NO FILES MATCHED FILTER`) |
 | `save_architectural_note` | Долговременная память (`architectural_notes`) со штампами `signature_hash`/`provenance`/`TTL`, пометками `[STALE]` и автоканонизацией `c3://domain/...` |
-| `open_or_index_project` | Индексация проекта с кэшем `SHA-256` (`PARSER_SCHEMA_VERSION = 2.4.2`), сводкой `bridge_coverage` и двухуровневой защитой путей (`LGRAPH_ALLOWED_ROOTS` + `st_reparse_tag`) |
+| `open_or_index_project` | Индексация проекта со сжатым `zlib`-кэшем `SHA-256` (`PARSER_SCHEMA_VERSION = 2.4.3`), автоочисткой проектов-призраков, сводкой `bridge_coverage` и защитой путей (`LGRAPH_ALLOWED_ROOTS` + `st_reparse_tag`) |
 
-### ✨ Что нового в `v2.4.2`
-- **Контрактный префлайт (`CONTRACT PREFLIGHT`) и `bridge_coverage`:** автоматический детектор забытых TS-партнёров при правке FastAPI-хэндлеров, полей `Pydantic`/`SQLModel`/`TypedDict`/`@dataclass` и переименовании маршрутов (без ложно-пустого `impact`), обнаружение оборванных импортов и вызовов против `HEAD`, строгая изоляция `CALLS` внутри языка и отслеживание `tsconfig*.json`/`jsconfig.json`.
-- **Прозрачность капсулы и масштаб 50k узлов:** калиброванная 3-корзинная оценка токенов, добор компактных символов (`continue`), подвал `OMITTED SUMMARY`, извлечение `seeds` из `git diff`/стеков ошибок, штраф утилитарным хабам и кэш ревизии PPR с `notes_stamp` (`4.75 с` → `~409 мс` на новых запросах / `~12 мс` на LRU-кэше на 50k узлах).
-- **Память заметок, периметр путей и телеметрия:** штампы сигнатур, `provenance` (`human`/`agent`), `[STALE]` без затирания свежего докстринга, автомиграция `domain://` → `c3://domain/`, разблокировка папок OneDrive по `st_reparse_tag`, `DENIED_EXACT_ROOTS`/`DENIED_SUBTREE_ROOTS` + `LGRAPH_ALLOWED_ROOTS` и неблокирующая телеметрия капсулы (`*_telemetry.sqlite3` + opt-in `hooks.json`).
+### ✨ Что нового в `v2.4.3` + `prod-fortress-auditor v2.1.0`
+- **Предпродовый `/swarm`-Трибунал (`prod-fortress-auditor v2.1.0` — Ultimate Precision & Helium-First):** 3-й плагин экосистемы и `stdlib-only` движок `scripts/fortress_audit_cli.py` для доказательной предпродовой сертификации сервисов, API, Telegram-ботов, Mini Apps, платежей, ИИ/LLM, БД и Docker/VPS по **`352` пунктам**:
+  - **экономия `-95%` выходных токенов (`hydrate-shard` + `hydrate-arbiter`):** 10 шардов сгруппированы в **4 доменных пакета на `Gemini Helium`** (с эконом-режимом `2×2` при квоте `< 30%`) и `All-or-Nothing` материализацией цитат по белому списку `repo_manifest.json`, а также защитой `.git/config` по автомату `git/config.c` (`git_config_guard.py`);
+  - **AST-точность Волны 0 и анти-халтура (`quality_signals`):** чистая AST/`tomllib`/JS-детекция стека без шума из `.md`/`.json`/CSS, двухпроходный резолвер `Depends(...)` / `Annotated`, детекторы блокировок `async def`, отсутствующих HTTP-таймаутов, `32-bit telegram_id`, `Float`-денег, небезопасного сравнения секретов `==` и запрет `.md`-отписок на проверках кода (`DOC_ONLY_EVIDENCE_FORBIDDEN_ON_CODE_PASS`);
+  - **стенд ASGI 3.0 и Linux VPS (`vps_readonly_audit.sh`):** `LoopbackOnlySocketGuard` (включая `IocpProactor` и `::ffff:127.0.0.0/8`), совместимый со `Starlette BaseHTTPMiddleware` замер `AsyncLoadProbe`, `11` мета-ворот `GATE-01..GATE-11`, двойной отчёт (`owner_control_passport.md` + `full_audit_registry.md`) и 100% read-only сертификация живой Linux VPS.
+- **Компактность и точность `Lgraph v2.4.3`:** жёсткий бюджет `simulate_change_impact <= 7.2 KB` UTF-8 с `omitted_counts` (всегда возвращается инлайн без сброса во внешний файл), исключение `Pydantic BaseSettings` из ложных `DataContract`-партнёров, индексация `UPPER_CASE`-констант, `__all__` и транзитивных префиксов `APIRouter`, `zlib`-сжатие `file_cache.ast_json` с `VACUUM` и автоочистка удалённых проектов-призраков.
+- **Замкнутый цикл ре-аудита (`independent-auditor v2.1.0`):** протокол `Closed-Loop Zero-Context Re-Audit` по 7 измерениям `D1–D7` с запретом самоприёмки и `send_message` старому аудитору после правок `P0/P1`, раздельными бюджетами раундов и правилом `Post-APPROVED Freeze`.
 
 Подробная история изменений — в [CHANGELOG.md](CHANGELOG.md).
 
@@ -84,7 +87,7 @@ SETUP.bat
 ```
 
 📖 Подробные руководства:
-- [3-слойная система качества ИИ (`GEMINI.md` + `Lgraph` + `Independent Auditor`)](docs/AI_INTEGRATION_GUIDE_RU.md)
+- [4-слойная система качества ИИ (`GEMINI.md` + `Lgraph` + `Independent Auditor` + `Prod Fortress Auditor`)](docs/AI_INTEGRATION_GUIDE_RU.md)
 - [Справочник всех 5 предикатов `lgraph.yaml` и `.lgraphignore`](.agent/skills/system-intelligence/references/lgraph_yaml_cookbook.md)
 
 ---
@@ -102,6 +105,10 @@ backend\venv\Scripts\python.exe backend\tests\test_ai_agent_mcp_battle.py
 
 # 3. Замер скорости p50 / p95 и памяти Peak RAM
 backend\venv\Scripts\python.exe backend\tests\benchmark_slo.py
+
+# 4. Полные тестовые наборы предпродового Трибунала prod-fortress-auditor v1.0..v2.1 (352 пункта, гидратация, стенд, VPS)
+backend\venv\Scripts\python.exe -m unittest backend.tests.test_prod_fortress_auditor
+backend\venv\Scripts\python.exe -m unittest backend.tests.test_prod_fortress_auditor_v2
 ```
 
 ---

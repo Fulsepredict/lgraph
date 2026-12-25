@@ -1,0 +1,13 @@
+{
+  "name": "prod-fortress-auditor",
+  "displayName": "Prod Fortress Auditor",
+  "version": "2.1.0",
+  "author": "Lgraph Open Source",
+  "description": "Предпродовый /swarm-Трибунал v2.1.0 (Ultimate Precision & Helium-First): 352 проверки в 4 пакетах с гидратацией цитат hydrate-shard (-95% выходных токенов), AST-детекцией стека и рисков Волны 0, телеметрией анти-халтуры quality_signals, loopback-стендом, Арбитром-скептиком и read-only сертификацией Linux VPS.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "/swarm Запусти полный предпродовый Трибунал prod-fortress-auditor v2.1.0 по 352 пунктам (4 воркера Gemini Helium + hydrate-shard + sandbox + quality_signals + Release Gate)",
+    "Догрузи серверный снимок vps_snapshot.json через prod-fortress-auditor ingest-vps и обнови паспорт сертификации",
+    "/swarm Проведи чистую повторную пересертификацию проекта через prod-fortress-auditor v2.1.0 в новом run_dir после исправления блокеров"
+  ]
+}

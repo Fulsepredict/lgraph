@@ -1,10 +1,11 @@
 """
-Автоматический установщик глобальных плагинов `lgraph-intelligence` и `independent-auditor`
-в среду Google Antigravity (`~/.gemini/config/plugins/`).
+Автоматический установщик глобальных плагинов `lgraph-intelligence`, `independent-auditor`
+и `prod-fortress-auditor` в среду Google Antigravity (`~/.gemini/config/plugins/`).
 
 Почему пути подставляются скриптом при установке, а не хардкодятся в Git:
-В открытом репозитории шаблоны хранят нейтральный маркер `<PATH_TO_LGRAPH>`, чтобы личные пути
-разработчика не попадали в коммиты, а любой пользователь получал готовую рабочую конфигурацию под свой ПК.
+В открытом репозитории шаблоны хранят нейтральные маркеры (`<PATH_TO_LGRAPH>`, `<LGRAPH_PYTHON_EXE>`,
+`<USER_PLUGINS_DIR>`), чтобы личные пути разработчика не попадали в коммиты, а любой пользователь
+получал готовую рабочую конфигурацию под свой ПК.
 """
 
 from __future__ import annotations
@@ -187,7 +188,37 @@ def _configure_installed_hooks_json(
     hooks_cfg_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
-def install_plugins_to_user_profile(target_plugins_root: Path | None = None) -> tuple[Path, Path]:
+def _configure_fortress_plugin(
+    fortress_dst: Path,
+    python_exe: Path,
+    project_root: Path,
+    plugins_root: Path,
+) -> None:
+    """
+    Подставляет `<PATH_TO_LGRAPH>`, `<LGRAPH_PYTHON_EXE>` и `<USER_PLUGINS_DIR>` строго в POSIX-формате
+    (`.resolve().as_posix()`), исключая смешанные слэши и `\\U` `unicodeescape`-ловушки в Python-сниппетах.
+    """
+    skill_md_path = fortress_dst / "skills" / "prod-fortress-auditor" / "SKILL.md"
+    if skill_md_path.is_file():
+        lgraph_posix = project_root.resolve().as_posix()
+        python_posix = python_exe.resolve().as_posix()
+        plugins_posix = plugins_root.resolve().as_posix()
+        updated = (
+            skill_md_path.read_text(encoding="utf-8")
+            .replace("<PATH_TO_LGRAPH>", lgraph_posix)
+            .replace("<LGRAPH_PYTHON_EXE>", python_posix)
+            .replace("<USER_PLUGINS_DIR>", plugins_posix)
+        )
+        skill_md_path.write_text(updated, encoding="utf-8")
+
+    vps_sh_path = fortress_dst / "skills" / "prod-fortress-auditor" / "references" / "vps_readonly_audit.sh"
+    if vps_sh_path.is_file():
+        raw_sh = vps_sh_path.read_bytes()
+        if b"\r" in raw_sh:
+            vps_sh_path.write_bytes(raw_sh.replace(b"\r\n", b"\n").replace(b"\r", b"\n"))
+
+
+def install_all_plugins_to_user_profile(target_plugins_root: Path | None = None) -> dict[str, Path]:
     raw_root = target_plugins_root or (Path.home() / ".gemini" / "config" / "plugins")
     plugins_root = Path(os.path.abspath(raw_root))
     for segment in (plugins_root, *plugins_root.parents):
@@ -197,12 +228,14 @@ def install_plugins_to_user_profile(target_plugins_root: Path | None = None) -> 
             raise ValueError(f"Путь директории плагинов содержит ссылку или NTFS Junction: {segment}")
     plugins_root.mkdir(parents=True, exist_ok=True)
 
+    py_exe_path = resolve_python_executable()
+    resolved_python = str(py_exe_path)
+
     # 1. Синхронизируем и настраиваем `lgraph-intelligence`
     lgraph_src = SOURCE_PLUGINS_DIR / "lgraph-intelligence"
     lgraph_dst = plugins_root / "lgraph-intelligence"
     _sync_plugin_dir(lgraph_src, lgraph_dst)
 
-    resolved_python = str(resolve_python_executable())
     mcp_cfg_path = lgraph_dst / "mcp_config.json"
     mcp_payload = {
         "mcpServers": {
@@ -235,15 +268,31 @@ def install_plugins_to_user_profile(target_plugins_root: Path | None = None) -> 
         )
         skill_md_path.write_text(updated_skill, encoding="utf-8")
 
-    return lgraph_dst, auditor_dst
+    # 3. Синхронизируем и настраиваем `prod-fortress-auditor`
+    fortress_src = SOURCE_PLUGINS_DIR / "prod-fortress-auditor"
+    fortress_dst = plugins_root / "prod-fortress-auditor"
+    _sync_plugin_dir(fortress_src, fortress_dst)
+    _configure_fortress_plugin(fortress_dst, py_exe_path, PROJECT_ROOT, plugins_root)
+
+    return {
+        "lgraph-intelligence": lgraph_dst,
+        "independent-auditor": auditor_dst,
+        "prod-fortress-auditor": fortress_dst,
+    }
+
+
+def install_plugins_to_user_profile(target_plugins_root: Path | None = None) -> tuple[Path, Path]:
+    installed = install_all_plugins_to_user_profile(target_plugins_root=target_plugins_root)
+    return installed["lgraph-intelligence"], installed["independent-auditor"]
 
 
 def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    lg_dir, aud_dir = install_plugins_to_user_profile()
-    print(f"[OK] Установлен плагин Lgraph MCP: {lg_dir}")
-    print(f"[OK] Установлен плагин Independent Auditor: {aud_dir}")
+    installed = install_all_plugins_to_user_profile()
+    print(f"[OK] Установлен плагин Lgraph MCP: {installed['lgraph-intelligence']}")
+    print(f"[OK] Установлен плагин Independent Auditor: {installed['independent-auditor']}")
+    print(f"[OK] Установлен плагин Prod Fortress Auditor: {installed['prod-fortress-auditor']}")
 
 
 if __name__ == "__main__":

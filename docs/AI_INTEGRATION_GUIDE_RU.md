@@ -1,4 +1,4 @@
-# 🧭 Полное руководство: 3-слойная система качества ИИ (`GEMINI.md` + `Lgraph v2.4.3` + `Independent Auditor v2.1.0`)
+# 🧭 Полное руководство: 3-слойная система качества ИИ (`GEMINI.md` + `Lgraph v2.4.3` + `Independent Auditor v2.1.0` + `Prod Fortress Auditor v2.1.0`)
 
 Это руководство описывает модульную систему управления качеством ИИ-агентов для **Google Antigravity 2.0**, **Cursor** и **Claude Code**.
 
@@ -15,16 +15,33 @@
      - *2-я передача (фича / `>= 2` связанных модулей):* разведка `Lgraph` -> `Implementation Plan` -> реализация + автотесты + `verify_architecture_rules` + `CONTRACT PREFLIGHT`;
      - *3-я передача (зона `CRITICAL`, сквозные контракты `UI <-> IPC <-> API`, миграции БД, конкурентность `asyncio`/потоков, автономный режим `/goal` и `/swarm`):* плюс обязательный замкнутый цикл проверки **Независимым Red-Team Аудитором** с чистым контекстом до `0 P0, 0 P1`.
 
-2. **Слой 2 — Два автономных глобальных плагина (`<USER_PLUGINS_DIR>/`):**
+2. **Слой 2 — Три автономных глобальных плагина (`<USER_PLUGINS_DIR>/`):**
    - **`lgraph-intelligence` (`v2.4.3`)** — поднимает локальный MCP-сервер **`lgraph`** (`run_mcp_server.py`, работает без `cwd` и при закрытом окне `Lgraph` — сверяет исходники, `lgraph.yaml` и `tsconfig*.json` / `jsconfig.json` на диске за `~2–4 мс`), хранит компактное правило `rules/AGENTS.md` (с 6-строчной шпаргалкой сигнатур всех 6 MCP-инструментов, чтобы не перечитывать `.json`-схемы после `/compact`), сжатый навык `system-intelligence` (`<= 800` токенов) и опциональный хук телеметрии `hooks.json` (`"enabled": false` по умолчанию).
-   - **`independent-auditor` (`v2.1.0`)** — отдельный глобальный плагин **Независимого Red-Team Аудитора** с чистым контекстом (`Cold Plan Audit` и `Cold Code Audit` + профильные чек-листы `stack_checklists.md`). В `v2.1.0` внедрён **замкнутый цикл свежего ре-аудита (Closed-Loop Zero-Context Re-Audit)**:
+   - **`independent-auditor` (`v2.1.0`) — Уровень 1 (ежедневный итерационный аудит `D1–D7`):** отдельный глобальный плагин **Независимого Red-Team Аудитора** с чистым контекстом (`Cold Plan Audit` и `Cold Code Audit` + профильные чек-листы `stack_checklists.md`, 2–4 мин на раунд). В `v2.1.0` внедрён **замкнутый цикл свежего ре-аудита (Closed-Loop Zero-Context Re-Audit)**:
      - жёсткая семантика 3 вердиктов: `СОГЛАСОВАНО` = строго `0 🔴 P0, 0 🟠 P1` (единственный допуск к сдаче); `УСЛОВНО СОГЛАСОВАНО` (`0 P0, >= 1 P1`) и `НЕ СОГЛАСОВАНО` (`>= 1 P0`) требуют исправлений и нового ре-аудита;
      - явный запрет самоприёмки и запрет `send_message` старому аудитору — на каждый раунд запускается **новый** Read-Only `invoke_subagent` с `0`-контекстом и обязательным измерением **`D7. Регрессионный контроль правок`** (для `Round >= 2`), проверяющий компактный JSON `Lgraph v2.4.3` (`omitted_counts`, `preflight.passed`, `bridge_coverage`, `[STALE]`);
      - раздельные бюджеты раундов (`Cold Plan Audit <= 2`, `Cold Code Audit <= 3`, `/goal <= 4`), стоп и эскалация пользователю при пинг-понге и жёсткая **заморозка кода/тестов/конфигов после `СОГЛАСОВАНО`** (без правок ради косметических `🟡 P2`; запись итогов в `.agent/MEMORY.md` разрешена).
+   - **`prod-fortress-auditor` (`v2.1.0`) — Уровень 2 (полный предпродовый `/swarm`-Трибунал без галлюцинаций, Ultimate Precision & Helium-First):** тяжёлая доказательная сертификация перед релизом крупных боевых систем (`300–500+` файлов: веб-сервисы, FastAPI, Next.js, Telegram-боты, Mini Apps, платежи, ИИ/LLM, БД, Docker/VPS):
+     - **352 уникальных пункта (10 шардов в 4 доменных пакетах на `Gemini Helium`)** + **11 мета-ворот (`GATE-01..GATE-11`)** со строгим инвариантом `0` общих записываемых файлов (`dom-1..dom-4` [или эконом-пары `doma`/`domb` при квоте `< 30%`], `sandbox`, `arbiter`) и CLI-гидратацией цитат `hydrate-shard` / `hydrate-arbiter` (`-95%` выходных токенов, `All-or-Nothing` по `repo_manifest.json`);
+     - **детерминированный движок `scripts/fortress_audit/` (`fortress_audit_cli.py`)**: чистая AST/TOML/JS-детекция стека и скрытых аварий Волны 0 (`auto_facts.json` + `code_risk_facts`), защита `.git/config` автоматом `git/config.c`, двухпроходная сшивка авторизации `Depends(...)` / `Annotated`, запрет `.md`-отписок на проверках кода и телеметрия анти-халтуры `quality_signals` для Арбитра;
+     - **изолированный стенд Волны 2А (`LoopbackOnlySocketGuard` + `AsyncLoadProbe`, `100% stdlib-only`)**: блокирует любые не-loopback соединения (включая `0.0.0.0`, DNS, `AF_UNIX` вне `tempfile` и Windows `IocpProactor`), совместим с ASGI 3.0 `Starlette BaseHTTPMiddleware`, прогоняет активные атаки, PoC по междоменным наводкам `[LEAD]` и измеряет `RPS`, `p50/p95/p99`, `5xx`, лаг `asyncio` event loop и память `tracemalloc`;
+     - **Фаза 4Б (`vps_readonly_audit.sh` -> `ingest-vps`)**: 100% read-only скрипт снимает конфигурацию живой Linux VPS (порты, firewall, SSH, TLS, Nginx/Caddy со строгой проверкой `$http_x_forwarded_for`, запущенные Docker-контейнеры без секретов окружения, бэкапы, логи, ресурсы, NTP) в `<run_dir>/vps_snapshot.json`, криптографически закрывая серверные пункты `[?]` до статуса `FORTRESS_CERTIFIED` и выпуская `owner_control_passport.md` + `full_audit_registry.md`.
 
 3. **Слой 3 — Локальный контур проекта (`lgraph.yaml` + `.agent/MEMORY.md <= 150` строк):**
    - Машинные инварианты (размеры файлов, запрет циклов, шлюзы, запрещённые конструкции) проверяются кодом `GuardrailEngine` с расходом **`0` токенов** и точностью **100%**.
    - В `.agent/MEMORY.md` хранятся только паспорт проекта и короткие доменные предохранители, а разборы инцидентов уходят в `.agent/MEMORY_ARCHIVE.md`.
+
+---
+
+## 1.1. Два уровня аудита: когда какой запускать
+
+| Критерий | `independent-auditor v2.1.0` (Уровень 1) | `prod-fortress-auditor v2.1.0` (Уровень 2) |
+| :--- | :--- | :--- |
+| **Назначение** | Ежедневные итерации фич, рефакторинга и планов (3-я передача) | Полная предпродовая сертификация релиза и серверного контура |
+| **Охват проверок** | Матрица `D1–D7` + профильные чек-листы изменённого диффа | **352 пункта** (10 шардов в 4 пакетах) + **11 ворот `GATE-01..GATE-11`** |
+| **Исполнение** | Одиночный Zero-Context `invoke_subagent` (`2–4` мин) | Нативный `/swarm`-Трибунал (`4` пакета `Gemini Helium` + `hydrate-shard` + `sandbox` + `arbiter`) или `run_workflow` |
+| **Динамика и VPS** | Локальные автотесты и `verify_architecture_rules` | `LoopbackOnlySocketGuard` пентест + `AsyncLoadProbe` + `vps_readonly_audit.sh` (`ingest-vps`) |
+| **Итоговый допуск** | `СОГЛАСОВАНО (0 🔴 P0, 0 🟠 P1)` | `RELEASE_BLOCKED` -> `REPO_READY_PENDING_VPS` -> `FORTRESS_CERTIFIED` |
 
 ---
 
@@ -36,11 +53,11 @@
 python scripts/install_antigravity_plugin.py
 ```
 
-Скрипт скопирует оба плагина (`lgraph-intelligence v2.4.3` и `independent-auditor v2.1.0`) в `%USERPROFILE%\.gemini\config\plugins\` (POSIX: `~/.gemini/config/plugins/`) и автоматически подставит локальный путь к Python, `run_mcp_server.py` в `mcp_config.json`, `scripts/lgraph_telemetry_hook.py` в `hooks.json` (сохраняя `"enabled": false`) и путь к `stack_checklists.md` в `independent-auditor`.
+Скрипт скопирует все 3 плагина (`lgraph-intelligence v2.4.3`, `independent-auditor v2.1.0` и `prod-fortress-auditor v2.1.0`) в `%USERPROFILE%\.gemini\config\plugins\` (POSIX: `~/.gemini/config/plugins/`) и автоматически подставит локальный путь к Python, `run_mcp_server.py` в `mcp_config.json`, `scripts/lgraph_telemetry_hook.py` в `hooks.json` (сохраняя `"enabled": false`), путь к `stack_checklists.md` в `independent-auditor` и POSIX-пути к CLI/каталогу в `prod-fortress-auditor`.
 
 ### Живая перезагрузка без рестарта приложения (Antigravity 2.0)
 1. Откройте панель **Skills & Customizations**.
-2. Найдите `lgraph-intelligence` (`customization://lgraph-intelligence`) и `independent-auditor` (`customization://independent-auditor`).
+2. Найдите `lgraph-intelligence` (`customization://lgraph-intelligence`), `independent-auditor` (`customization://independent-auditor`) и `prod-fortress-auditor` (`customization://prod-fortress-auditor`).
 3. Переключите тумблер **Выкл -> Вкл** (*Off -> On*) — Antigravity 2.0 сразу применит обновлённые правила, навыки, `hooks.json` и перезапустит MCP-сервер `lgraph`.
 
 ### Хранилище, телеметрия (`hooks.json`) и периметр (`LGRAPH_ALLOWED_ROOTS`)

@@ -44,7 +44,7 @@ if errorlevel 1 (
   goto :fail
 )
 
-echo [4/4] Registering lgraph-intelligence and independent-auditor plugins...
+echo [4/4] Registering lgraph-intelligence, independent-auditor, and prod-fortress-auditor plugins...
 "backend\venv\Scripts\python.exe" scripts\install_antigravity_plugin.py
 if errorlevel 1 (
   echo [ERROR] Failed to install Antigravity plugins.

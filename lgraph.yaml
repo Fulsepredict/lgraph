@@ -27,9 +27,9 @@ guardrails:
     remediation_ru: "Используйте кастомные кнопки переключения режимов или монохромный выпадающий список."
 
   - rule_id: "GR-LGRAPH-CYCLES"
-    title: "Отсутствие циклических импортов в серверном ядре"
+    title: "Отсутствие циклических импортов в серверном ядре и CLI-движках"
     severity: "blocker"
-    scope: "backend/**"
+    scope: "backend/**,scripts/**"
     predicate_type: "no_cycles"
     predicate_params: {}
     rationale_ru: "Циклические зависимости между слоями анализаторов и хранилища разрушают модульность ядра."

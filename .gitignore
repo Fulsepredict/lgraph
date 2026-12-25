@@ -14,6 +14,9 @@ frontend/release/
 
 # Local runtime state, SQLite WAL files & security tokens (NEVER commit!)
 .lgraph_runtime/
+.fortress_audit_runs/
+.fortress_audit/
+_fortress_audit/
 backend/storage_data/
 *.db
 *.db-wal
